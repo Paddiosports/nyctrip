@@ -33,7 +33,14 @@
 
 .stop-album{margin-top:12px;color:#d2e0ed}
 .stop-album summary{min-height:44px;padding:12px 0;cursor:pointer;font-weight:650}
-.stop-album-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:10px}
+.stop-photo-strip,.stop-album-grid{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:3px 2px 9px;scrollbar-width:thin}
+.stop-photo-strip>* ,.stop-album-grid>*{flex:0 0 clamp(125px,44%,220px);min-width:0;scroll-snap-align:start}
+.stop-photo-strip img,.stop-cover img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;border-radius:11px;background:#1e3242}
+.stop-cover{display:block;margin:8px 0 10px}
+.stop-cover img{aspect-ratio:16/9}
+.stop-upload-status{margin:4px 8px;font-size:13px;color:#c7d9ea}
+.stop-upload-status:empty{display:none}
+.stop-photo-count{margin:0 2px 3px;display:block;color:#a9bbcc}
 .stop-album-grid button{min-height:44px;text-align:left}
 .stop-album-grid .stop-photo-preview{display:block;padding:0;overflow:hidden;border-radius:10px}
 .stop-album-grid img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}
@@ -62,7 +69,7 @@ body.pretrip .stop-search{display:none}
 .itinerary-stop{scroll-margin-top:80px}
 .itinerary-stop:focus{outline:2px solid #e4cda0;outline-offset:3px}
 
-.stop-souvenir{display:grid;justify-items:start;gap:2px;max-width:104px}
+.stop-souvenir{display:grid;justify-items:stretch;gap:2px}
 .stop-souvenir button{white-space:normal;width:100%;padding:5px 3px;border:0;background:transparent;color:#c7d9ea;font-size:11px;min-height:34px}
 .passport-souvenirs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px}
 .passport-souvenirs figure{margin:0;width:84px}
@@ -109,7 +116,32 @@ async function loadPrivate(){const {data:{session}}=await db.auth.getSession();o
 login.onclick=async()=>{if(privateMode){if(pendingRows().some(x=>x.uid===offlineUser?.id)){alert('Sincroniza los registros pendientes antes de cerrar sesión.');return}localStorage.removeItem('nyc-list-'+offlineUser?.id+'-expenses');localStorage.removeItem('nyc-list-'+offlineUser?.id+'-memories');clearOffline();await db.auth.signOut({scope:'local'});await loadPrivate()}else{let {error}=await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+'/'}});if(error)notice.textContent=error.message}};
 async function saveField(field,value){if(!privateMode)return;let {data,error}=await db.from('trip_private').select('payload').eq('id','trip').single();if(error){alert(error.message);return}let payload={...data.payload,[field]:typeof value==='function'?value(data.payload[field]):value};let result=await db.from('trip_private').update({payload,updated_at:new Date().toISOString()}).eq('id','trip');if(result.error){alert(result.error.message);return}trip=payload;render();return true}
 function calendar(x,i){let date='202612'+String(i+8).padStart(2,'0');if(!/^\d\d:\d\d$/.test(x[0]))return '';let [h,m]=x[0].split(':').map(Number),start=date+'T'+x[0].replace(':','')+'00',end=date+'T'+String(Math.min(h+1,23)).padStart(2,'0')+String(m).padStart(2,'0')+'00';return 'https://calendar.google.com/calendar/render?'+new URLSearchParams({action:'TEMPLATE',text:x[1],dates:start+'/'+end,ctz:'America/New_York',location:x[2]||x[1]})}
-async function upload(bucket,k,files){for(let f of files){let ext=f.name.split('.').pop().replace(/[^a-zA-Z0-9]/g,'');let {error}=await db.storage.from(bucket).upload(k+'/'+crypto.randomUUID()+'.'+ext,f);if(error)alert(error.message)}await showFiles(bucket,k)}
+async function upload(bucket,k,files,input,cover=false){
+  if(!privateMode||!files.length)return;
+  const list=Array.from(files);
+  const status=input?.closest('.stop-media')?.querySelector('.stop-upload-status');
+  const storage=db.storage.from(bucket);
+  if(input)input.disabled=true;
+  let saved=0;
+  try{
+    for(const file of list){
+      if(status)status.textContent=cover?'Subiendo portada…':`Subiendo ${saved+1} de ${list.length}…`;
+      const ext=file.name.split('.').pop().replace(/[^a-zA-Z0-9]/g,'');
+      const name=cover?'portada':crypto.randomUUID()+'.'+ext;
+      const options=cover?{contentType:file.type,upsert:true,cacheControl:'0'}:{};
+      const {error}=await storage.upload(k+'/'+name,file,options);
+      if(error)throw error;
+      saved++;
+    }
+    if(status)status.textContent=cover?'Portada actualizada.':saved===1?'Archivo agregado.':`${saved} archivos agregados.`;
+  }catch(error){
+    if(status)status.textContent=(saved?`${saved} archivos guardados. `:'')+'No se pudo completar la carga: '+error.message;
+    else alert(error.message);
+  }finally{
+    if(input){input.value='';input.disabled=false}
+    if(saved)await showFiles(bucket,k);
+  }
+}
 async function showFiles(bucket,k){
   const el=document.getElementById(bucket+k);
   if(!el||!privateMode)return;
@@ -129,37 +161,68 @@ async function showFiles(bucket,k){
     attachments.querySelector('summary').textContent='Boletos y QR'+(data.length?' · '+data.length:'');
     if(!attachments.open)return;
   }
-  let imageCount=0;
-  let pdfCount=0;
-  for(const f of data){
-    const path=k+'/'+f.name;
+  const cover=data.find(file=>file.name==='portada');
+  const photos=data.filter(file=>file.name!=='portada');
+  const links=await Promise.all(photos.map(async file=>{
+    const path=k+'/'+file.name;
     const {data:url}=await storage.createSignedUrl(path,300);
-    if(!current())return;
-    if(!url)continue;
-    const link=document.createElement('a');
-    link.href=url.signedUrl;
-    link.target='_blank';
-    link.rel='noopener';
-    if(attachments){
-      const pdf=/\.pdf$/i.test(f.name);
+    return {file,path,url:url?.signedUrl};
+  }));
+  if(!current())return;
+  if(attachments){
+    let imageCount=0;
+    let pdfCount=0;
+    for(const {file,url} of links){
+      if(!url)continue;
+      const pdf=/\.pdf$/i.test(file.name);
+      const link=document.createElement('a');
+      link.href=url;
+      link.target='_blank';
+      link.rel='noopener';
       link.className='stop-action';
       link.textContent=pdf?'Abrir PDF '+(++pdfCount):'Abrir imagen '+(++imageCount);
       el.append(link);
-      continue;
     }
-    const image=document.createElement('img');
-    image.src=url.signedUrl;
-    image.alt='Recuerdo';
-    link.append(image);
+    return;
+  }
+  const visible=links.filter(link=>link.url);
+  const coverResult=cover?await storage.createSignedUrl(k+'/'+cover.name,300):null;
+  if(!current())return;
+  const coverUrl=coverResult?.data?.signedUrl||visible[0]?.url;
+  if(coverUrl)el.append(stopPhotoLink(coverUrl,'Portada de la parada','stop-cover'));
+  if(!visible.length)return;
+  const count=document.createElement('small');
+  count.className='stop-photo-count';
+  count.textContent=visible.length===1?'1 foto':`${visible.length} fotos · Desliza para ver más`;
+  const strip=document.createElement('div');
+  strip.className='stop-photo-strip';
+  strip.setAttribute('aria-label','Fotos de la parada');
+  strip.tabIndex=0;
+  for(const {url,path} of visible){
     const item=document.createElement('div');
     item.className='stop-souvenir';
     const button=document.createElement('button');
     button.type='button';
     button.textContent='Al pasaporte';
     button.onclick=()=>saveStopPhoto(path,k,button);
-    item.append(link,button);
-    el.append(item);
+    item.append(stopPhotoLink(url,'Recuerdo de la parada'),button);
+    strip.append(item);
   }
+  el.append(count,strip);
+}
+function stopPhotoLink(url,label,className=''){
+  const link=document.createElement('a');
+  link.href=url;
+  link.target='_blank';
+  link.rel='noopener';
+  link.className=className;
+  const photo=document.createElement('img');
+  photo.src=url;
+  photo.alt=label;
+  photo.loading='lazy';
+  photo.decoding='async';
+  link.append(photo);
+  return link;
 }
 const privateMediaUrls=new Set();
 function clearPrivateMediaUrls(){
@@ -179,7 +242,7 @@ async function privateMediaBlob(id){
 function stopAlbum(items){
   if(!Array.isArray(items)||!items.length)return '';
   return `<details class="stop-album" ontoggle="loadStopAlbum(this)"><summary>Recuerdos de esta parada</summary>
-    <div class="stop-album-grid">${items.map(({id,label,video})=>`
+    <div class="stop-album-grid" tabindex="0" aria-label="Fotos y videos de la parada">${items.map(({id,label,video})=>`
       <div data-media-id="${esc(id)}" data-media-label="${esc(label)}">
         ${video?`<button class="stop-action" type="button" onclick="loadStopMedia(this.parentElement,true)">Ver ${esc(label)}</button>`:'<p role="status">Cargando foto…</p>'}
       </div>`).join('')}</div></details>`;
@@ -330,13 +393,17 @@ async function fillTripPhotos(container){
 function files(k){
   return `<div class="stop-media">
     <label class="stop-upload"><span aria-hidden="true">+</span> Agregar fotos al álbum
-      <input type="file" multiple accept="image/*" onchange="upload('trip-photos','${k}',this.files)">
+      <input type="file" multiple accept="image/*" onchange="upload('trip-photos','${k}',this.files,this)">
     </label>
-    <div class="gallery" id="trip-photos${k}"></div>
+    <label class="stop-upload"><span aria-hidden="true">+</span> Subir o cambiar portada
+      <input type="file" accept="image/*" onchange="upload('trip-photos','${k}',this.files,this,true)">
+    </label>
+    <p class="stop-upload-status" role="status"></p>
+    <div class="stop-photo-panel" id="trip-photos${k}"></div>
     <details class="stop-attachments" ontoggle="if(this.open)showFiles('trip-tickets','${k}')">
       <summary>Boletos y QR</summary>
       <label class="stop-upload"><span aria-hidden="true">+</span> Adjuntar boleto o QR
-        <input type="file" multiple accept="image/*,application/pdf" onchange="upload('trip-tickets','${k}',this.files)">
+        <input type="file" multiple accept="image/*,application/pdf" onchange="upload('trip-tickets','${k}',this.files,this)">
       </label>
       <div class="gallery" id="trip-tickets${k}" aria-live="polite"></div>
     </details>
