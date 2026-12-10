@@ -43,6 +43,17 @@
 .stop-clip-preview{width:100%;aspect-ratio:4/3;border-radius:11px;white-space:normal}
 .stop-clip video{display:block;width:100%;max-height:340px;border-radius:11px;background:#000}
 .stop-clip>a{display:inline-flex;min-height:34px;align-items:center;font-size:12px}
+.day-close{margin-top:18px}
+.day-close h2{margin-top:0}
+.day-close>dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.day-close>dl>div{min-width:0;padding:10px 8px;background:#172b40;border-radius:10px}
+.day-close dt{color:#c7d9ea;font-size:12px}
+.day-close dd{margin:5px 0 0;color:#f1dfb5;font-size:clamp(16px,4vw,24px);font-weight:700;overflow-wrap:anywhere}
+.day-close form{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin-top:16px}
+.day-close label{flex:1;min-width:140px;display:grid;gap:4px;font-size:13px}
+.day-close input{width:100%;min-height:44px;color:#eef3fa;background:#132331;border:1px solid #53687a;border-radius:8px;padding:8px;font:inherit}
+.day-close [role="status"]{min-height:1.2em;margin:6px 0 0;font-size:13px}
+.day-close li{margin:5px 0}
 .stop-photo-count{margin:0 2px 3px;display:block;color:#a9bbcc}
 .stop-album-grid button{min-height:44px;text-align:left}
 .stop-album-grid .stop-photo-preview{display:block;padding:0;overflow:hidden;border-radius:10px}
@@ -411,6 +422,7 @@ async function markItineraryStop(key,input){
     if(offlineUser?.id!==user.id||!privateMode||rows.some(row=>row.id===id))return;
     enqueue('trip_memories',{id,user_id:user.id,category:badgeCategory(user,title),title,note:itineraryBadgeNote,photo:null,created_at:new Date().toISOString()});
     showItineraryBadge(title);
+    loadDayCloseStats(document.getElementById('day-close'));
   }catch(error){
     const saved=!!trip?.checks?.[key]===checked;
     if(!saved)input.checked=!checked;
@@ -569,6 +581,106 @@ function goTab(n,stopIndex){if(n!==tab){history.replaceState({...history.state,n
 window.addEventListener('popstate',e=>{const n=e.state?.nycTab;if(!Number.isInteger(n))return;tab=n;sessionStorage.setItem('nyc-tab',String(n));render();const y=e.state?.nycScroll||0;requestAnimationFrame(()=>window.scrollTo(0,y));setTimeout(()=>{if(tab===n)window.scrollTo(0,y)},350)});function toggleMenu(){let p=document.getElementById('menupanel');p.hidden=!p.hidden;document.getElementById('menutoggle').setAttribute('aria-expanded',String(!p.hidden))}
 function renderMenu(){let p=document.getElementById('menupanel');p.innerHTML=(privateMode?'<button onclick="goTab(14)" style="display:flex;align-items:center;gap:12px;background:#172b40;color:#f1dfb5;border:1px solid #b99b61;border-radius:10px;padding:14px;margin-bottom:10px;text-align:left;width:100%;box-sizing:border-box"><span style="font-size:25px">✧</span><span style="flex:1"><strong style="display:block;font-size:15px">Mi perfil</strong><small style="display:block;font-size:10px;letter-spacing:2px;margin-top:4px">TRAVEL PASSPORT</small></span><span>›</span></button>':'')+'<button onclick="goTab(12)">☀ Today</button><button onclick="goTab(13)">⌖ Trip Map</button><button onclick="goTab(0)">▦ Itinerario</button>'+(privateMode?'<button onclick="goTab(15)">♡ Our Memories</button><button onclick="goTab(16)">↓ Travel Offline Pack</button><button onclick="goTab(11)">🎟 My Tickets</button><button onclick="goTab(10)">▤ Travel Finance</button><button onclick="goTab(1)">👕 His & Hers · por día</button><button onclick="goTab(1)">📷 Álbum · por día</button><button onclick="goTab(1)">☑ Checklist · por día</button><button onclick="login.click();toggleMenu()">Cerrar sesión</button>':'<button onclick="login.click();toggleMenu()">Sign in with Google</button>');document.getElementById('expensefab').hidden=!privateMode}
 const usd=n=>Number(n||0).toLocaleString('en-US',{style:'currency',currency:'USD'});
+const dayCloseDateFormat=new Intl.DateTimeFormat('en-CA',{
+  timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'
+});
+function dayCloseMarkup(day){
+  const date=new Date(Date.UTC(2026,11,day+7)).toISOString().slice(0,10);
+  return `<article class="day-close" id="day-close" data-date="${date}" aria-labelledby="day-close-title">
+    <h2 id="day-close-title">Cierre del día</h2>
+    <dl>
+      <div><dt>Mis pasos</dt><dd data-steps>—</dd></div>
+      <div><dt>Gastado · USD</dt><dd data-spending>…</dd></div>
+      <div><dt>Mis insignias</dt><dd data-badges>…</dd></div>
+    </dl>
+    <p class="muted" data-expense-count></p>
+    <details data-badge-list hidden><summary>Ver insignias ganadas</summary><ul></ul></details>
+    <form onsubmit="saveDaySteps(event)">
+      <label>Pasos de Salud o Apple Watch<input name="steps" type="number" min="0" step="1" inputmode="numeric" required></label>
+      <button type="submit">Guardar pasos</button>
+    </form>
+    <p role="status"></p>
+  </article>`;
+}
+function dayCloseRowId(date,userId){
+  return 'day-steps-'+date+'-'+userId;
+}
+async function loadDayCloseStats(panel){
+  const userId=offlineUser?.id;
+  if(!panel||!userId||!privateMode)return;
+  const request=String(Number(panel.dataset.request||0)+1);
+  panel.dataset.request=request;
+  const [expenses,memories]=await Promise.all([
+    readList('trip_expense_log','expenses'),
+    readList('trip_memories','memories')
+  ]);
+  if(!panel.isConnected||!privateMode||offlineUser?.id!==userId||panel.dataset.request!==request)return;
+  const date=panel.dataset.date;
+  const totals=expenses.filter(row=>row.spent_on===date);
+  const cents=totals.reduce((sum,row)=>sum+Math.round(Number(row.amount)*100),0);
+  const badges=memories.filter(row=>{
+    if(row.user_id!==userId||row.note!==itineraryBadgeNote||!row.created_at)return false;
+    const earned=new Date(row.created_at);
+    if(!Number.isFinite(earned.getTime()))return false;
+    const parts=Object.fromEntries(dayCloseDateFormat.formatToParts(earned).map(({type,value})=>[type,value]));
+    return `${parts.year}-${parts.month}-${parts.day}`===date;
+  });
+  panel.querySelector('[data-spending]').textContent=usd(cents/100);
+  panel.querySelector('[data-expense-count]').textContent=totals.length===1?'1 gasto registrado':`${totals.length} gastos registrados`;
+  panel.querySelector('[data-badges]').textContent=String(badges.length);
+  const section=panel.querySelector('[data-badge-list]');
+  section.hidden=!badges.length;
+  section.querySelector('ul').innerHTML=badges.map(row=>'<li>'+esc(row.title)+'</li>').join('');
+}
+async function loadDayClose(){
+  const panel=document.getElementById('day-close');
+  const userId=offlineUser?.id;
+  if(!panel||!userId||!privateMode)return;
+  loadDayCloseStats(panel);
+  const input=panel.querySelector('input');
+  const id=dayCloseRowId(panel.dataset.date,userId);
+  if(!navigator.onLine){
+    panel.querySelector('[role="status"]').textContent='Conéctate para consultar o guardar los pasos.';
+    return;
+  }
+  try{
+    const {data,error}=await db.from('trip_private').select('payload').eq('id',id).maybeSingle();
+    if(!panel.isConnected||offlineUser?.id!==userId)return;
+    if(error)throw error;
+    const steps=data?.payload?.steps;
+    if(Number.isSafeInteger(steps)&&steps>=0){
+      panel.querySelector('[data-steps]').textContent=steps.toLocaleString('es-MX');
+      if(!input.value)input.value=steps;
+    }
+  }catch{
+    if(panel.isConnected)panel.querySelector('[role="status"]').textContent='No se pudieron consultar los pasos.';
+  }
+}
+async function saveDaySteps(event){
+  event.preventDefault();
+  const form=event.currentTarget;
+  const panel=form.closest('.day-close');
+  const userId=offlineUser?.id;
+  if(!panel||!privateMode||!userId)return;
+  const steps=form.elements.steps.valueAsNumber;
+  if(!Number.isSafeInteger(steps)||steps<0)return;
+  const button=form.querySelector('button');
+  const status=panel.querySelector('[role="status"]');
+  button.disabled=true;
+  try{
+    if(!navigator.onLine)throw Error('Conéctate a internet para guardar tus pasos.');
+    const id=dayCloseRowId(panel.dataset.date,userId);
+    const {error}=await db.from('trip_private').upsert({id,payload:{steps},updated_at:new Date().toISOString()});
+    if(error)throw error;
+    if(!panel.isConnected||offlineUser?.id!==userId)return;
+    panel.querySelector('[data-steps]').textContent=steps.toLocaleString('es-MX');
+    status.textContent='Pasos guardados.';
+  }catch(error){
+    status.textContent=error.message||'No se pudieron guardar los pasos.';
+  }finally{
+    button.disabled=false;
+  }
+}
 function renderExpensesByDay(log,today){
   if(!log.length)return '<article><h2>Gastos por día</h2><p>Aún no hay gastos registrados.</p></article>';
   const groups=new Map();
@@ -693,7 +805,7 @@ function itineraryStop(activity, day, index){
     ${privateMode?`<section class="inline-ticket" id="inline-ticket-${key}"></section>${stopAlbum(media)}${files(key)}`:''}
   </article>`;
 }
-function render(){clearPrivateMediaUrls();document.body.classList.remove('pretrip');renderMenu();if(!stopResults.hidden)renderStopSearch();let tabs=['Resumen',...days.map(d=>d[0])];nav.innerHTML=tabs.map((t,i)=>'<button class="'+(tab===i?'active':'')+'" onclick="goTab('+i+')">'+esc(t)+'</button>').join('');if(tab===12){renderToday();return}if(tab===13){renderMap();return}if(tab===14){renderPassport();return}if(tab===15){renderMemories();return}if(tab===16){renderOffline();return}if(tab===0){view.innerHTML=days.map((d,i)=>'<article style="padding:0">'+cover(d,i)+'</article>').join('');return}if(tab===11&&privateMode){renderTickets();return}if(tab===10&&privateMode){renderFinance();return}let d=days[tab-1];if(!d)return;view.innerHTML=cover(d,tab-1,true)+renderDailyLook(tab-1)+'<section class="itinerary" aria-labelledby="itinerary-title"><h2 id="itinerary-title">Itinerario</h2><div class="stop-list">'+d[2].map((activity,index)=>activity[6]?.hidden?'':itineraryStop(activity,tab,index)).join('')+'</div></section>';if(privateMode)dayTickets();if(privateMode)view.querySelectorAll('.daily-look-options:not([hidden])').forEach(loadPanelPhotos);if(privateMode)d[2].forEach((x,i)=>['trip-photos','trip-tickets'].forEach(b=>showFiles(b,tab+'-'+i)))}
+function render(){clearPrivateMediaUrls();document.body.classList.remove('pretrip');renderMenu();if(!stopResults.hidden)renderStopSearch();let tabs=['Resumen',...days.map(d=>d[0])];nav.innerHTML=tabs.map((t,i)=>'<button class="'+(tab===i?'active':'')+'" onclick="goTab('+i+')">'+esc(t)+'</button>').join('');if(tab===12){renderToday();return}if(tab===13){renderMap();return}if(tab===14){renderPassport();return}if(tab===15){renderMemories();return}if(tab===16){renderOffline();return}if(tab===0){view.innerHTML=days.map((d,i)=>'<article style="padding:0">'+cover(d,i)+'</article>').join('');return}if(tab===11&&privateMode){renderTickets();return}if(tab===10&&privateMode){renderFinance();return}let d=days[tab-1];if(!d)return;view.innerHTML=cover(d,tab-1,true)+renderDailyLook(tab-1)+'<section class="itinerary" aria-labelledby="itinerary-title"><h2 id="itinerary-title">Itinerario</h2><div class="stop-list">'+d[2].map((activity,index)=>activity[6]?.hidden?'':itineraryStop(activity,tab,index)).join('')+'</div></section>'+(privateMode?dayCloseMarkup(tab):'');if(privateMode){dayTickets();loadDayClose()}if(privateMode)view.querySelectorAll('.daily-look-options:not([hidden])').forEach(loadPanelPhotos);if(privateMode)d[2].forEach((x,i)=>['trip-photos','trip-tickets'].forEach(b=>showFiles(b,tab+'-'+i)))}
 document.getElementById('offlineindicator').hidden=navigator.onLine;countdown();render();loadWeather();loadPhotos();db.auth.getSession().then(()=>loadPrivate());db.auth.onAuthStateChange((event)=>{if(event==='SIGNED_OUT'||event==='SIGNED_IN'&&!privateMode)setTimeout(loadPrivate,0)});setInterval(countdown,60000);
 
 (()=>{const p=document.createElement('aside');p.id='kahlua-pop';p.style.cssText='position:fixed;right:0;bottom:0;z-index:9999;display:flex;align-items:flex-end;gap:5px;max-width:90vw;transform:translateY(120%);opacity:0;transition:transform .55s ease,opacity .55s ease;pointer-events:none';const bubble=document.createElement('div');bubble.style.cssText='background:#fff;color:#302b25;border-radius:18px 18px 3px 18px;padding:12px;margin-bottom:22px;max-width:170px;font:600 14px system-ui;box-shadow:0 3px 18px #0003';bubble.setAttribute('role','status');const img=new Image();img.alt='Kahlua';img.src='data:image/webp;base64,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';img.style.cssText='width:100px;height:125px;object-fit:contain;filter:drop-shadow(0 3px 5px #0003)';p.append(bubble,img);document.body.append(p);const kahluaSrc=img.src;const mikaSrc='data:image/webp;base64,UklGRswEAABXRUJQVlA4WAoAAAAQAAAASgAAWQAAQUxQSIUBAAARR6AgbQMWzshfRAQcPzohZds2t4pmUm0UB5kLFUkHeRRXJJ1IOiOpu9Gn5f3hw7zvfmplRP8duG0bSdTskfFP3H9s3sb3W2ZhF+gtfAAoDSwBnBpYAxi94OkuS5ugnRfALKmJdFQzAX0aAGCgPgEEATLhFyMlDB/gJgDAjP1yLtan3QP0tdtEQtoqMqSt4sGntIjq0xaxgt/o0j5iNb9Rp53HuoRmipVpu7HA79FLkNF7cOnaX84Od65vjrxrEdcRu0gXji5/qYg51DIbwaX6BxiYXSgpWiNuZeRc1FPNpJkZKSm3kARPyEPheK1ipL/q0DuWaotSj1wxV3gndC8YJe9GPpQjs/lCrjg3Mjd63QqCU2om7lTiNlxlJOO014P223Dboslm2eVfpeaTyyUteJnknBu95IML2rLkTjVrbqaZuEGyC6FMca8oFEtFpdgoapsFneBDEqRFKlMWqYJqoFVRraij5qJT6l0UqA/RSC1UnlmKYCUzkhspjJTMSlUZqY10DABWUDggIAMAAJASAJ0BKksAWgA/AXSxUqsmpKKnmSvRYCAJYwDLqvd2AJDKEq3qJkv6VmWHqy39ZgSGl8+Z6ykv1hd7tW+OzIZ/QIb55kMwLRZLYRmoqSzmvrh8ussQI0x0OpdZH1hb/zjOczgoZt2Dmk+bchwlz5wFh/00C8DIksAl1PnSw4GhZqIaQzsrVXVRJPfhYEwAZwrrTwzTgmldQRtgh4AA/vhIGhV15n3wzdI20j8WGcePSBVAzbV5DYcMlTtFepo6oc4kAvvFikuN+6F1apomTExVK3UJGhUpxiReAkZpFTRit9iUBBjIaDsTt5fNCW/ucFxGSiz2gAuTW+mfL596YmGD8BYEeUfcHDNyN7MARSfYGcz9bRZlFLYbFZ9FneOG2Wjg/KaUjsDOj426bczoNYHwYftBXVvyTClMlRuPfL60ZHkyX6l0X70RrIYpJEUSlQI55hSTpd7HtuC4vQ9kJLmb8/lTLJmDlqmNtfyXCi7MwCVmtp6ctlq/2qXSG6cmNHoB5irt+Jz1dL1lyaajg0Wppc82Y5c98EC2mNn88fVpLLad4HRRjgL59SpkBKdxD3DN5mNY3eGFNXJS6F+PkSj0mvIMr21tob6CLSapH4av5NM/wU5Do1ibY2Q2fJ+SkonDlTGVJP+a4KSEKnA9c0gAbmLl89KVv4OjCqXJ5Dgdam9sJxsVoLEq2sZWltrA4iF+CWNkr1KkcNWkDc3/mqQPOCM1xz5e1ZLnitP+KMBwKeMJJGABFLJut2Zzgo4DfE0jQk+ZY1fZfUhOc7zqyGoolYHCYMnxesHL45N0vckv3GRcDL5Stv8ywHl1wSDIgAAgh5QsInvV9SF5MYezz0Un7RFqJw6+ueFxthuFpkWmm31WyVBHur7XLZxkZcyQ25JnAGWA2qeuLpXzMOALvLm7bF46bmd3kg/iebaAFA3wiqaWrpnBjyp/pBJS1EhPH5fH2lqyEvII7H0PKf5c2QES8dJ6XRWTaPlq2tbdDPub0rN9QU0C26URHNo2Z/OELacW/yjb6UNefoO8RKIRjV55JHM+BZJ2KJzhonVZ7yAA';let mika=false;let hide;function show(){if(document.hidden)return;const d=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());if(d>'2026-12-16')return;let a=d<'2026-12-08'?['¿Y a mí sí me van a llevar? 🥺','¿Ya hicieron mi maleta?','Espero que hayan comprado tres boletos…']:d==='2026-12-16'?['¡¡¡HOY REGRESAN MIS HUMANOS!!! ❤️']:d==='2026-12-15'?['¡Ya falta un día para verlos! ❤️']:['Me da ansiedad no tenerlos','¿Ya casi regresan, papás? 🥺','¿Se acuerdan de mí?','Espero que me traigan algo de Nueva York.','Ya estuvo bueno de vacaciones, ¿no?'];mika=!mika;img.onload=null;img.src=mika?mikaSrc:kahluaSrc;img.alt=mika?'Mika':'Kahlua';p.style.left=mika?'0':'auto';p.style.right=mika?'auto':'0';p.style.flexDirection=mika?'row-reverse':'row';bubble.style.borderRadius=mika?'18px 18px 18px 3px':'18px 18px 3px 18px';if(mika)a=d<'2026-12-08'?['¿Y a mí sí me van a llevar?','¿Quién me va a consentir?']:d==='2026-12-16'?['¡Hoy regresan mis papás! ❤️']:d==='2026-12-15'?['¡Ya falta un día!','O regresan, o me enfermo']:['O regresan, o me enfermo','¿Ya casi regresan?','Kahlua dice que ya casi vuelven, pero no le creo','Ya me cansé de esperarlos'];bubble.textContent=a[Math.floor(Math.random()*a.length)];p.style.transform='translateY(0)';p.style.opacity='1';clearTimeout(hide);hide=setTimeout(()=>{p.style.transform='translateY(120%)';p.style.opacity='0'},7000)}function again(){setTimeout(()=>{show();again()},60000)}img.onload=()=>{setTimeout(show,4000);again()};})();
