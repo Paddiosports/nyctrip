@@ -31,10 +31,26 @@
 .stop-attachments .gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));gap:6px}
 .stop-attachments .stop-action{width:100%;justify-content:space-between}
 
-.stop-details>summary{display:list-item;min-height:44px;padding:12px 4px;color:#c7d9ea;font-size:13px;font-weight:650;cursor:pointer}
+.itinerary .itinerary-stop{padding:0;overflow:hidden}
+.stop-hero{position:relative;isolation:isolate;min-height:120px;display:flex;flex-direction:column;justify-content:space-between;gap:10px;padding:12px 16px 16px;background:linear-gradient(140deg,#193449,#12222f)}
+.stop-hero:has(.stop-card-cover:not(:empty)){min-height:clamp(225px,54vw,330px)}
+.stop-card-cover{position:absolute;inset:0;z-index:-2}
 .stop-card-cover:empty{display:none}
-.stop-card-cover a{cursor:pointer}
-.itinerary-stop:not(:has(.stop-details[open])) .stop-card-cover .stop-photo-remove{display:none}
+.stop-card-cover .cover-frame,.stop-card-cover .stop-cover{width:100%;height:100%;margin:0}
+.stop-card-cover .stop-cover{border-radius:0;aspect-ratio:auto}
+.stop-card-cover .stop-cover img{object-fit:cover;object-position:center 45%}
+.stop-hero::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:-1;background:linear-gradient(180deg,#08152280 0%,transparent 28%,#07131e22 42%,#06111deb 100%)}
+.stop-hero .stop-head,.stop-hero-copy{pointer-events:none}
+.stop-hero .stop-head>*{pointer-events:auto}
+.stop-hero .stop-time{align-self:center;background:#081522c9;padding:5px 10px;border-radius:8px}
+.stop-hero .stop-title{margin:0;color:#fff;font:600 clamp(23px,5vw,37px)/1.08 Georgia,serif;text-wrap:balance;text-shadow:0 1px 8px #0009;overflow-wrap:anywhere}
+.stop-hero-address{margin:4px 0 0;color:#eef3fa;font-size:13px;text-shadow:0 1px 8px #000b;overflow-wrap:anywhere}
+.stop-hero-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
+.stop-hero-actions .stop-action{pointer-events:auto;background:#0a1826db;color:#fff;border:1px solid #ffffff55}
+.stop-hero-actions .stop-route{color:#f1dfb5}
+.stop-details>summary{display:none}
+.stop-detail-body{padding:12px 16px 16px}
+.stop-card-cover .stop-photo-remove{display:none}
 .stop-album{margin-top:12px;color:#d2e0ed}
 .stop-album summary{min-height:44px;padding:12px 0;cursor:pointer;font-weight:650}
 .stop-photo-strip,.stop-album-grid{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:3px 2px 9px;scrollbar-width:thin}
@@ -248,7 +264,7 @@ async function showFiles(bucket,k,refreshCover=true){
       link.onclick=event=>{
         event.preventDefault();
         details.open=true;
-        details.querySelector('summary').focus({preventScroll:true});
+        coverSlot.closest('.itinerary-stop').querySelector('[data-stop-toggle]').focus({preventScroll:true});
       };
       coverSlot.append(frame);
     }
@@ -261,7 +277,12 @@ async function showFiles(bucket,k,refreshCover=true){
     original.href='#';
     original.textContent='Ver portada original';
     original.onclick=event=>openStoredStopPhoto(event,storage,k+'/'+cover.name);
-    el.append(original);
+    const removeCover=document.createElement('button');
+    removeCover.type='button';
+    removeCover.className='stop-action';
+    removeCover.textContent='Quitar portada';
+    removeCover.onclick=()=>coverSlot?.querySelector('.stop-photo-remove')?.click();
+    el.append(original,removeCover);
   }
   if(!visible.length)return;
   const count=document.createElement('small');
@@ -1010,6 +1031,9 @@ stopSearch.addEventListener('keydown',event=>{
 
 const openStopKeys=new Set();
 function toggleStopDetails(details,key){
+  const button=details.closest('.itinerary-stop').querySelector('[data-stop-toggle]');
+  button.setAttribute('aria-expanded',String(details.open));
+  button.textContent=details.open?'Cerrar detalles':'Ver detalles';
   if(!details.open){
     openStopKeys.delete(key);
     return;
@@ -1027,18 +1051,28 @@ function itineraryStop(activity, day, index){
   const calendarUrl = privateMode ? calendar(activity,day-1) : '';
   const note = privateMode ? [description,extra].filter(Boolean).join(' ') : '';
   const check = privateMode ? `<label class="stop-check"><input type="checkbox" aria-label="Marcar ${esc(name)} como completada" ${trip.checks?.[key]?'checked':''} onchange="markItineraryStop('${key}',this)"></label>` : '';
+  const opened=openStopKeys.has(key);
   return `<article class="itinerary-stop" id="itinerary-stop-${key}" tabindex="-1" aria-labelledby="stop-title-${key}">
-    <div class="stop-head"><span class="stop-time">${esc(time)}</span>${check}</div>
-    <h3 class="stop-title" id="stop-title-${key}">${esc(name)}</h3>
-    ${privateMode?`<div class="stop-card-cover" id="stop-cover-${key}"></div>`:''}
-    <details class="stop-details"${openStopKeys.has(key)?' open':''} ontoggle="toggleStopDetails(this,'${key}')">
-      <summary>Ver detalles</summary>
-    ${note?`<p class="stop-note">${esc(note)}</p>`:''}
-    <div class="stop-actions">
-      <a class="stop-action stop-route" target="_blank" rel="noopener" href="${esc(directions(location||name))}">Cómo llegar <span aria-hidden="true">↗</span></a>
-      ${calendarUrl?`<a class="stop-action" target="_blank" rel="noopener" href="${esc(calendarUrl)}">Añadir al calendario</a>`:''}
+    <div class="stop-hero">
+      ${privateMode?`<div class="stop-card-cover" id="stop-cover-${key}"></div>`:''}
+      <div class="stop-head"><span class="stop-time">${esc(time)}</span>${check}</div>
+      <div class="stop-hero-copy">
+        <h3 class="stop-title" id="stop-title-${key}">${esc(name)}</h3>
+        ${location?`<p class="stop-hero-address">${esc(location)}</p>`:''}
+        <div class="stop-hero-actions">
+          <a class="stop-action stop-route" target="_blank" rel="noopener" href="${esc(directions(location||name))}">Cómo llegar <span aria-hidden="true">↗</span></a>
+          <button type="button" class="stop-action" data-stop-toggle aria-controls="stop-details-${key}" aria-expanded="${opened}"
+            onclick="const details=document.getElementById('stop-details-${key}');details.open=!details.open">${opened?'Cerrar detalles':'Ver detalles'}</button>
+        </div>
+      </div>
     </div>
-    ${privateMode?`<section class="inline-ticket" id="inline-ticket-${key}"></section>${stopAlbum(media,key)}${files(key)}`:''}
+    <details class="stop-details" id="stop-details-${key}"${opened?' open':''} ontoggle="toggleStopDetails(this,'${key}')">
+      <summary>Detalles de ${esc(name)}</summary>
+      <div class="stop-detail-body">
+        ${note?`<p class="stop-note">${esc(note)}</p>`:''}
+        ${calendarUrl?`<a class="stop-action" target="_blank" rel="noopener" href="${esc(calendarUrl)}">Añadir al calendario</a>`:''}
+        ${privateMode?`<section class="inline-ticket" id="inline-ticket-${key}"></section>${stopAlbum(media,key)}${files(key)}`:''}
+      </div>
     </details>
   </article>`;
 }
