@@ -40,6 +40,9 @@
 .stop-cover img{aspect-ratio:16/9}
 .stop-upload-status{margin:4px 8px;font-size:13px;color:#c7d9ea}
 .stop-upload-status:empty{display:none}
+.stop-clip-preview{width:100%;aspect-ratio:4/3;border-radius:11px;white-space:normal}
+.stop-clip video{display:block;width:100%;max-height:340px;border-radius:11px;background:#000}
+.stop-clip>a{display:inline-flex;min-height:34px;align-items:center;font-size:12px}
 .stop-photo-count{margin:0 2px 3px;display:block;color:#a9bbcc}
 .stop-album-grid button{min-height:44px;text-align:left}
 .stop-album-grid .stop-photo-preview{display:block;padding:0;overflow:hidden;border-radius:10px}
@@ -116,6 +119,9 @@ async function loadPrivate(){const {data:{session}}=await db.auth.getSession();o
 login.onclick=async()=>{if(privateMode){if(pendingRows().some(x=>x.uid===offlineUser?.id)){alert('Sincroniza los registros pendientes antes de cerrar sesión.');return}localStorage.removeItem('nyc-list-'+offlineUser?.id+'-expenses');localStorage.removeItem('nyc-list-'+offlineUser?.id+'-memories');clearOffline();await db.auth.signOut({scope:'local'});await loadPrivate()}else{let {error}=await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+'/'}});if(error)notice.textContent=error.message}};
 async function saveField(field,value){if(!privateMode)return;let {data,error}=await db.from('trip_private').select('payload').eq('id','trip').single();if(error){alert(error.message);return}let payload={...data.payload,[field]:typeof value==='function'?value(data.payload[field]):value};let result=await db.from('trip_private').update({payload,updated_at:new Date().toISOString()}).eq('id','trip');if(result.error){alert(result.error.message);return}trip=payload;render();return true}
 function calendar(x,i){let date='202612'+String(i+8).padStart(2,'0');if(!/^\d\d:\d\d$/.test(x[0]))return '';let [h,m]=x[0].split(':').map(Number),start=date+'T'+x[0].replace(':','')+'00',end=date+'T'+String(Math.min(h+1,23)).padStart(2,'0')+String(m).padStart(2,'0')+'00';return 'https://calendar.google.com/calendar/render?'+new URLSearchParams({action:'TEMPLATE',text:x[1],dates:start+'/'+end,ctz:'America/New_York',location:x[2]||x[1]})}
+function isStopVideo(name,mime=''){
+  return mime.startsWith('video/')||/\.(mp4|mov|m4v|webm)$/i.test(name);
+}
 async function upload(bucket,k,files,input,cover=false){
   if(!privateMode||!files.length)return;
   const list=Array.from(files);
@@ -126,6 +132,9 @@ async function upload(bucket,k,files,input,cover=false){
   try{
     for(const file of list){
       if(status)status.textContent=cover?'Subiendo portada…':`Subiendo ${saved+1} de ${list.length}…`;
+      const video=bucket==='trip-photos'&&isStopVideo(file.name,file.type);
+      if(video&&cover)throw Error('La portada debe ser una foto.');
+      if(video&&file.size>50000000)throw Error('El video supera los 50 MB. Selecciona un clip más corto.');
       const ext=file.name.split('.').pop().replace(/[^a-zA-Z0-9]/g,'');
       const name=cover?'portada':crypto.randomUUID()+'.'+ext;
       const options=cover?{contentType:file.type,upsert:true,cacheControl:'0'}:{};
@@ -165,6 +174,8 @@ async function showFiles(bucket,k){
   const photos=data.filter(file=>file.name!=='portada');
   const links=await Promise.all(photos.map(async file=>{
     const path=k+'/'+file.name;
+    const video=!attachments&&isStopVideo(file.name,file.metadata?.mimetype||'');
+    if(video)return {file,path,video};
     const {data:url}=await storage.createSignedUrl(path,300);
     return {file,path,url:url?.signedUrl};
   }));
@@ -185,20 +196,31 @@ async function showFiles(bucket,k){
     }
     return;
   }
-  const visible=links.filter(link=>link.url);
+  const visible=links.filter(link=>link.url||link.video);
   const coverResult=cover?await storage.createSignedUrl(k+'/'+cover.name,300):null;
   if(!current())return;
-  const coverUrl=coverResult?.data?.signedUrl||visible[0]?.url;
+  const coverUrl=coverResult?.data?.signedUrl||visible.find(link=>!link.video)?.url;
   if(coverUrl)el.append(stopPhotoLink(coverUrl,'Portada de la parada','stop-cover'));
   if(!visible.length)return;
   const count=document.createElement('small');
   count.className='stop-photo-count';
-  count.textContent=visible.length===1?'1 foto':`${visible.length} fotos · Desliza para ver más`;
+  const videos=visible.filter(link=>link.video).length;
+  const photosCount=visible.length-videos;
+  count.textContent=[
+    photosCount&&`${photosCount} ${photosCount===1?'foto':'fotos'}`,
+    videos&&`${videos} ${videos===1?'video':'videos'}`,
+    visible.length>1&&'Desliza para ver más'
+  ].filter(Boolean).join(' · ');
   const strip=document.createElement('div');
   strip.className='stop-photo-strip';
-  strip.setAttribute('aria-label','Fotos de la parada');
+  strip.setAttribute('aria-label','Fotos y videos de la parada');
   strip.tabIndex=0;
-  for(const {url,path} of visible){
+  let clipNumber=0;
+  for(const {url,path,video} of visible){
+    if(video){
+      strip.append(stopVideoCard(storage,path,++clipNumber));
+      continue;
+    }
     const item=document.createElement('div');
     item.className='stop-souvenir';
     const button=document.createElement('button');
@@ -209,6 +231,42 @@ async function showFiles(bucket,k){
     strip.append(item);
   }
   el.append(count,strip);
+}
+function stopVideoCard(storage,path,number){
+  const card=document.createElement('div');
+  card.className='stop-clip';
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='stop-clip-preview';
+  const label='Video '+number;
+  button.textContent='▶ '+label;
+  button.onclick=async()=>{
+    button.disabled=true;
+    button.textContent='Cargando '+label.toLowerCase()+'…';
+    try{
+      const {data,error}=await storage.createSignedUrl(path,3600);
+      if(error||!data?.signedUrl)throw Error('Video no disponible.');
+      if(!card.isConnected||!privateMode)return;
+      const player=document.createElement('video');
+      player.controls=true;
+      player.playsInline=true;
+      player.preload='metadata';
+      player.src=data.signedUrl;
+      player.setAttribute('aria-label',label);
+      const link=document.createElement('a');
+      link.href=data.signedUrl;
+      link.target='_blank';
+      link.rel='noopener';
+      link.textContent='Abrir '+label.toLowerCase();
+      card.replaceChildren(player,link);
+      player.play().catch(()=>{});
+    }catch{
+      button.textContent='Reintentar · '+label;
+      button.disabled=false;
+    }
+  };
+  card.append(button);
+  return card;
 }
 function stopPhotoLink(url,label,className=''){
   const link=document.createElement('a');
@@ -392,8 +450,8 @@ async function fillTripPhotos(container){
 }
 function files(k){
   return `<div class="stop-media">
-    <label class="stop-upload"><span aria-hidden="true">+</span> Agregar fotos al álbum
-      <input type="file" multiple accept="image/*" onchange="upload('trip-photos','${k}',this.files,this)">
+    <label class="stop-upload"><span aria-hidden="true">+</span> Agregar fotos o videos
+      <input type="file" multiple accept="image/*,video/mp4,video/quicktime,video/x-m4v,video/webm,.mov,.mp4,.m4v,.webm" onchange="upload('trip-photos','${k}',this.files,this)">
     </label>
     <label class="stop-upload"><span aria-hidden="true">+</span> Subir o cambiar portada
       <input type="file" accept="image/*" onchange="upload('trip-photos','${k}',this.files,this,true)">
