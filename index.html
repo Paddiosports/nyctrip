@@ -35,7 +35,13 @@
 .stop-album summary{min-height:44px;padding:12px 0;cursor:pointer;font-weight:650}
 .stop-photo-strip,.stop-album-grid{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:3px 2px 9px;scrollbar-width:thin}
 .stop-photo-strip>* ,.stop-album-grid>*{flex:0 0 clamp(125px,44%,220px);min-width:0;scroll-snap-align:start}
-.stop-photo-strip img,.stop-cover img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;border-radius:11px;background:#1e3242}
+.stop-photo-strip img,.stop-photo-frame{position:relative;min-width:0}
+.stop-photo-frame.cover-frame{margin:8px 0 10px}
+.stop-photo-frame .stop-cover{margin:0}
+.stop-photo-frame>button.stop-photo-remove{position:absolute;top:4px;right:4px;display:grid;place-items:center;width:44px;min-width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;border:1px solid #fff7;background:#10202ded;color:#fff;font:24px/1 system-ui;cursor:pointer}
+.stop-photo-frame>button.stop-photo-remove:focus-visible{outline:2px solid #f1dfb5;outline-offset:2px}
+.stop-photo-frame>button.stop-photo-remove:disabled{opacity:.55;cursor:wait}
+.stop-cover img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;border-radius:11px;background:#1e3242}
 .stop-cover{display:block;margin:8px 0 10px}
 .stop-cover img{aspect-ratio:16/9}
 .stop-upload-status{margin:4px 8px;font-size:13px;color:#c7d9ea}
@@ -210,8 +216,11 @@ async function showFiles(bucket,k){
   const visible=links.filter(link=>link.url||link.video);
   const coverResult=cover?await storage.createSignedUrl(k+'/'+cover.name,300):null;
   if(!current())return;
-  const coverUrl=coverResult?.data?.signedUrl||visible.find(link=>!link.video)?.url;
-  if(coverUrl)el.append(stopPhotoLink(coverUrl,'Portada de la parada','stop-cover'));
+  const featured=coverResult?.data?.signedUrl
+    ? {url:coverResult.data.signedUrl,path:k+'/'+cover.name}
+    : visible.find(link=>!link.video);
+  if(featured)el.append(stopPhotoFrame(featured.url,'Portada de la parada',
+    ()=>removeStopPhoto(storage,k,featured.path),'stop-cover'));
   if(!visible.length)return;
   const count=document.createElement('small');
   count.className='stop-photo-count';
@@ -238,7 +247,7 @@ async function showFiles(bucket,k){
     button.type='button';
     button.textContent='Al pasaporte';
     button.onclick=()=>saveStopPhoto(path,k,button);
-    item.append(stopPhotoLink(url,'Recuerdo de la parada'),button);
+    item.append(stopPhotoFrame(url,'Recuerdo de la parada',()=>removeStopPhoto(storage,k,path)),button);
     strip.append(item);
   }
   el.append(count,strip);
@@ -279,6 +288,46 @@ function stopVideoCard(storage,path,number){
   card.append(button);
   return card;
 }
+function stopPhotoFrame(url,label,remove,linkClass=''){
+  const frame=document.createElement('div');
+  frame.className='stop-photo-frame'+(linkClass==='stop-cover'?' cover-frame':'');
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='stop-photo-remove';
+  button.textContent='×';
+  button.setAttribute('aria-label',linkClass==='stop-cover'?'Eliminar portada':'Eliminar foto: '+label);
+  button.onclick=async()=>{
+    if(!privateMode||!confirm('¿Estás seguro que quieres eliminar este recuerdo?'))return;
+    button.disabled=true;
+    try{
+      await remove();
+    }catch(error){
+      alert(error.message||'No se pudo eliminar el recuerdo.');
+    }finally{
+      button.disabled=false;
+    }
+  };
+  frame.append(stopPhotoLink(url,label,linkClass),button);
+  return frame;
+}
+async function removeStopPhoto(storage,key,path){
+  const {error}=await storage.remove([path]);
+  if(error)throw error;
+  await showFiles('trip-photos',key);
+}
+async function removeStopAlbumPhoto(key,id){
+  const [day,index]=key.split('-').map(Number);
+  await saveField('days',current=>current.map((entry,dayIndex)=>{
+    if(dayIndex!==day-1)return entry;
+    const stops=entry[2].map((stop,stopIndex)=>{
+      if(stopIndex!==index||!Array.isArray(stop[5]))return stop;
+      const updated=[...stop];
+      updated[5]=stop[5].filter(item=>item.id!==id||item.video);
+      return updated;
+    });
+    return [entry[0],entry[1],stops,...entry.slice(3)];
+  }));
+}
 function stopPhotoLink(url,label,className=''){
   const link=document.createElement('a');
   link.href=url;
@@ -308,9 +357,9 @@ async function privateMediaBlob(id){
   if(!['image/jpeg','video/mp4'].includes(mime)||typeof base64!=='string')throw Error('Archivo no disponible.');
   return new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:mime});
 }
-function stopAlbum(items){
+function stopAlbum(items,key){
   if(!Array.isArray(items)||!items.length)return '';
-  return `<details class="stop-album" ontoggle="loadStopAlbum(this)"><summary>Recuerdos de esta parada</summary>
+  return `<details class="stop-album" data-stop-key="${esc(key)}" ontoggle="loadStopAlbum(this)"><summary>Recuerdos de esta parada</summary>
     <div class="stop-album-grid" tabindex="0" aria-label="Fotos y videos de la parada">${items.map(({id,label,video})=>`
       <div data-media-id="${esc(id)}" data-media-label="${esc(label)}">
         ${video?`<button class="stop-action" type="button" onclick="loadStopMedia(this.parentElement,true)">Ver ${esc(label)}</button>`:'<p role="status">Cargando foto…</p>'}
@@ -345,16 +394,8 @@ async function loadStopMedia(slot,video){
       player.setAttribute('aria-label',label);
       slot.replaceChildren(player);
     }else{
-      const link=document.createElement('a');
-      link.className='stop-photo-preview';
-      link.href=url;
-      link.target='_blank';
-      link.rel='noopener';
-      const photo=document.createElement('img');
-      photo.src=url;
-      photo.alt=label;
-      link.append(photo);
-      slot.replaceChildren(link);
+      const key=slot.closest('.stop-album').dataset.stopKey;
+      slot.replaceChildren(stopPhotoFrame(url,label,()=>removeStopAlbumPhoto(key,slot.dataset.mediaId),'stop-photo-preview'));
     }
   }catch{
     if(!slot.isConnected)return;
@@ -802,7 +843,7 @@ function itineraryStop(activity, day, index){
       <a class="stop-action stop-route" target="_blank" rel="noopener" href="${esc(directions(location||name))}">Cómo llegar <span aria-hidden="true">↗</span></a>
       ${calendarUrl?`<a class="stop-action" target="_blank" rel="noopener" href="${esc(calendarUrl)}">Añadir al calendario</a>`:''}
     </div>
-    ${privateMode?`<section class="inline-ticket" id="inline-ticket-${key}"></section>${stopAlbum(media)}${files(key)}`:''}
+    ${privateMode?`<section class="inline-ticket" id="inline-ticket-${key}"></section>${stopAlbum(media,key)}${files(key)}`:''}
   </article>`;
 }
 function render(){clearPrivateMediaUrls();document.body.classList.remove('pretrip');renderMenu();if(!stopResults.hidden)renderStopSearch();let tabs=['Resumen',...days.map(d=>d[0])];nav.innerHTML=tabs.map((t,i)=>'<button class="'+(tab===i?'active':'')+'" onclick="goTab('+i+')">'+esc(t)+'</button>').join('');if(tab===12){renderToday();return}if(tab===13){renderMap();return}if(tab===14){renderPassport();return}if(tab===15){renderMemories();return}if(tab===16){renderOffline();return}if(tab===0){view.innerHTML=days.map((d,i)=>'<article style="padding:0">'+cover(d,i)+'</article>').join('');return}if(tab===11&&privateMode){renderTickets();return}if(tab===10&&privateMode){renderFinance();return}let d=days[tab-1];if(!d)return;view.innerHTML=cover(d,tab-1,true)+renderDailyLook(tab-1)+'<section class="itinerary" aria-labelledby="itinerary-title"><h2 id="itinerary-title">Itinerario</h2><div class="stop-list">'+d[2].map((activity,index)=>activity[6]?.hidden?'':itineraryStop(activity,tab,index)).join('')+'</div></section>'+(privateMode?dayCloseMarkup(tab):'');if(privateMode){dayTickets();loadDayClose()}if(privateMode)view.querySelectorAll('.daily-look-options:not([hidden])').forEach(loadPanelPhotos);if(privateMode)d[2].forEach((x,i)=>['trip-photos','trip-tickets'].forEach(b=>showFiles(b,tab+'-'+i)))}
