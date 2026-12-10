@@ -158,6 +158,15 @@ async function upload(bucket,k,files,input,cover=false){
       const {error}=await storage.upload(k+'/'+name,file,options);
       if(error)throw error;
       saved++;
+      if(bucket==='trip-photos'&&!video){
+        try{
+          const thumb=await makeStopThumbnail(file);
+          const result=await storage.upload(stopThumbnailPath(k+'/'+name),thumb,stopThumbnailOptions);
+          if(result.error)throw result.error;
+        }catch{
+          if(cover)await storage.remove([stopThumbnailPath(k+'/'+name)]).catch(()=>{});
+        }
+      }
     }
     if(status)status.textContent=cover?'Portada actualizada.':saved===1?'Archivo agregado.':`${saved} archivos agregados.`;
   }catch(error){
@@ -176,7 +185,7 @@ async function showFiles(bucket,k){
   el.dataset.request=request;
   const current=()=>el.isConnected&&privateMode&&el.dataset.request===request;
   const storage=db.storage.from(bucket);
-  const {data,error}=await storage.list(k);
+  const {data,error}=await storage.list(k,{limit:1000});
   if(!current())return;
   el.replaceChildren();
   if(error){
@@ -188,7 +197,7 @@ async function showFiles(bucket,k){
     if(!attachments.open)return;
   }
   const cover=data.find(file=>file.name==='portada');
-  const photos=data.filter(file=>file.name!=='portada');
+  const photos=data.filter(file=>file.name!=='portada'&&file.name!=='_thumbs');
   const files=photos.map(file=>({
     file,path:k+'/'+file.name,video:!attachments&&isStopVideo(file.name,file.metadata?.mimetype||'')
   }));
@@ -215,7 +224,15 @@ async function showFiles(bucket,k){
   }
   const visible=links;
   const featured=cover?{path:k+'/'+cover.name}:visible.find(link=>!link.video);
-  if(featured)el.append(storedStopPhoto(storage,k,featured.path,'Portada de la parada','stop-cover'));
+  const thumbnails=new Map();
+  if(featured){
+    try{
+      const {data:cached}=await storage.list(k+'/_thumbs',{limit:1000});
+      for(const item of cached||[])thumbnails.set(k+'/_thumbs/'+item.name,true);
+    }catch{}
+    if(!current())return;
+    el.append(storedStopPhoto(storage,k,featured.path,'Portada de la parada',thumbnails,'stop-cover'));
+  }
   if(!visible.length)return;
   const count=document.createElement('small');
   count.className='stop-photo-count';
@@ -242,7 +259,7 @@ async function showFiles(bucket,k){
     button.type='button';
     button.textContent='Al pasaporte';
     button.onclick=()=>saveStopPhoto(path,k,button);
-    item.append(storedStopPhoto(storage,k,path,'Recuerdo de la parada'),button);
+    item.append(storedStopPhoto(storage,k,path,'Recuerdo de la parada',thumbnails),button);
     strip.append(item);
   }
   el.append(count,strip);
@@ -308,6 +325,7 @@ function stopPhotoFrame(url,label,remove,linkClass=''){
 async function removeStopPhoto(storage,key,path){
   const {error}=await storage.remove([path]);
   if(error)throw error;
+  await storage.remove([stopThumbnailPath(path)]).catch(()=>{});
   await showFiles('trip-photos',key);
 }
 async function removeStopAlbumPhoto(key,id){
@@ -322,6 +340,33 @@ async function removeStopAlbumPhoto(key,id){
     });
     return [entry[0],entry[1],stops,...entry.slice(3)];
   }));
+}
+const stopThumbnailOptions={contentType:'image/jpeg',upsert:true,cacheControl:'300'};
+function stopThumbnailPath(path){
+  const slash=path.lastIndexOf('/');
+  return path.slice(0,slash)+'/_thumbs/'+path.slice(slash+1)+'.jpg';
+}
+async function makeStopThumbnail(blob){
+  const source=URL.createObjectURL(blob);
+  const original=new Image();
+  const canvas=document.createElement('canvas');
+  try{
+    original.src=source;
+    await original.decode();
+    const scale=Math.min(1,720/Math.max(original.naturalWidth,original.naturalHeight));
+    canvas.width=Math.max(1,Math.round(original.naturalWidth*scale));
+    canvas.height=Math.max(1,Math.round(original.naturalHeight*scale));
+    canvas.getContext('2d').drawImage(original,0,0,canvas.width,canvas.height);
+    return await new Promise((resolve,reject)=>canvas.toBlob(
+      thumbnail=>thumbnail?resolve(thumbnail):reject(Error('No se pudo preparar la miniatura.')),
+      'image/jpeg',.75
+    ));
+  }finally{
+    canvas.width=1;
+    canvas.height=1;
+    original.removeAttribute('src');
+    URL.revokeObjectURL(source);
+  }
 }
 const stopPreviewTasks=new WeakMap();
 const stopPreviewQueue=[];
@@ -341,42 +386,54 @@ async function loadNextStopPreview(){
   loadingStopPreview=true;
   try{
     while(stopPreviewQueue.length){
-      const {image,storage,path,width}=stopPreviewQueue.shift();
+      const {image,storage,path,thumbnails}=stopPreviewQueue.shift();
       if(!privateMode||!image.isConnected)continue;
+      const thumbnailPath=stopThumbnailPath(path);
       try{
+        const cached=thumbnails.get(thumbnailPath);
+        if(cached){
+          const {data}=await storage.createSignedUrl(thumbnailPath,300);
+          if(data?.signedUrl&&image.isConnected&&privateMode){
+            image.onerror=()=>{
+              image.onerror=null;
+              thumbnails.delete(thumbnailPath);
+              stopPreviewQueue.push({image,storage,path,thumbnails});
+              loadNextStopPreview();
+            };
+            image.src=data.signedUrl;
+            continue;
+          }
+        }
         const {data,error}=await storage.createSignedUrl(path,300);
         if(!image.isConnected||!privateMode)continue;
         if(error||!data?.signedUrl)throw Error('Foto no disponible.');
         const response=await fetch(data.signedUrl);
         if(!image.isConnected||!privateMode)continue;
         if(!response.ok)throw Error('No se pudo cargar la foto.');
-        const source=URL.createObjectURL(await response.blob());
-        try{
-          const original=new Image();
-          original.src=source;
-          await original.decode();
-          if(!image.isConnected||!privateMode)continue;
-          const scale=Math.min(1,width/Math.max(original.naturalWidth,original.naturalHeight));
-          const canvas=document.createElement('canvas');
-          canvas.width=Math.max(1,Math.round(original.naturalWidth*scale));
-          canvas.height=Math.max(1,Math.round(original.naturalHeight*scale));
-          canvas.getContext('2d').drawImage(original,0,0,canvas.width,canvas.height);
-          image.src=canvas.toDataURL('image/jpeg',.8);
-          canvas.width=1;
-          canvas.height=1;
-          original.removeAttribute('src');
-        }finally{URL.revokeObjectURL(source)}
+        const thumbnail=await makeStopThumbnail(await response.blob());
+        if(!image.isConnected||!privateMode)continue;
+        const preview=URL.createObjectURL(thumbnail);
+        privateMediaUrls.add(preview);
+        const release=()=>{
+          URL.revokeObjectURL(preview);
+          privateMediaUrls.delete(preview);
+        };
+        image.onload=release;
+        image.onerror=release;
+        image.src=preview;
+        const saved=await storage.upload(thumbnailPath,thumbnail,{...stopThumbnailOptions,upsert:false});
+        if(!saved.error)thumbnails.set(thumbnailPath,true);
       }catch{
         if(image.isConnected)image.parentElement.classList.add('stop-preview-unavailable');
       }
     }
   }finally{loadingStopPreview=false}
 }
-function storedStopPhoto(storage,key,path,label,linkClass=''){
+function storedStopPhoto(storage,key,path,label,thumbnails,linkClass=''){
   const frame=stopPhotoFrame('',label,()=>removeStopPhoto(storage,key,path),linkClass);
   const link=frame.querySelector('a');
   const image=link.querySelector('img');
-  stopPreviewTasks.set(image,{image,storage,path,width:linkClass==='stop-cover'?840:440});
+  stopPreviewTasks.set(image,{image,storage,path,thumbnails});
   stopPreviewObserver.observe(image);
   link.href='#';
   link.setAttribute('aria-label','Abrir '+label.toLowerCase());
