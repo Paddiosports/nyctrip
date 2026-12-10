@@ -207,9 +207,13 @@ function isStopVideo(name,mime=''){
 async function upload(bucket,k,files,input,cover=false){
   if(!privateMode||!files.length)return;
   const list=Array.from(files);
-  const status=input?.closest('.stop-media')?.querySelector('.stop-upload-status');
+  const media=input?.closest('.stop-media');
+  const status=media?.querySelector('.stop-upload-status');
   const storage=db.storage.from(bucket);
-  if(input)input.disabled=true;
+  const controls=bucket==='trip-photos'&&media
+    ? Array.from(media.querySelectorAll('[data-stop-photo-upload]'))
+    : input?[input]:[];
+  controls.forEach(control=>{control.disabled=true});
   let saved=0;
   try{
     for(const file of list){
@@ -238,7 +242,8 @@ async function upload(bucket,k,files,input,cover=false){
     if(status)status.textContent=(saved?`${saved} archivos guardados. `:'')+'No se pudo completar la carga: '+error.message;
     else alert(error.message);
   }finally{
-    if(input){input.value='';input.disabled=false}
+    if(input)input.value='';
+    controls.forEach(control=>{control.disabled=false});
     if(saved)await showFiles(bucket,k);
   }
 }
@@ -748,11 +753,14 @@ async function fillTripPhotos(container){
 }
 function files(k){
   return `<div class="stop-media">
-    <label class="stop-upload"><span aria-hidden="true">+</span> Agregar fotos o videos
-      <input type="file" multiple accept="image/*,video/mp4,video/quicktime,video/x-m4v,video/webm,.mov,.mp4,.m4v,.webm" onchange="upload('trip-photos','${k}',this.files,this)">
+    <label class="stop-upload"><span aria-hidden="true">+</span> Agregar fotos
+      <input data-stop-photo-upload type="file" multiple accept="image/*" onchange="upload('trip-photos','${k}',this.files,this)">
+    </label>
+    <label class="stop-upload"><span aria-hidden="true">+</span> Agregar videos
+      <input data-stop-photo-upload type="file" multiple accept="video/mp4,video/quicktime,video/x-m4v,video/webm,.mov,.mp4,.m4v,.webm" onchange="upload('trip-photos','${k}',this.files,this)">
     </label>
     <label class="stop-upload"><span aria-hidden="true">+</span> Subir o cambiar portada
-      <input type="file" accept="image/*" onchange="upload('trip-photos','${k}',this.files,this,true)">
+      <input data-stop-photo-upload type="file" accept="image/*" onchange="upload('trip-photos','${k}',this.files,this,true)">
     </label>
     <p class="stop-upload-status" role="status"></p>
     <div class="stop-photo-panel" id="trip-photos${k}"></div>
