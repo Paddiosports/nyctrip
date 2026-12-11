@@ -1427,6 +1427,11 @@ function itineraryStop({activity,day,key,plan}){
   </article>`;
 }
 let bathroomMap;
+function bathroomRatingOptions(rating) {
+  return '<option value="">Sin calificar</option>' + [1, 2, 3, 4, 5].map(score =>
+    `<option value="${score}"${score === rating ? ' selected' : ''}>${'💩'.repeat(score)} (${score}/5)</option>`
+  ).join('');
+}
 function renderBathroomMap() {
   bathroomMap?.remove();
   bathroomMap = null;
@@ -1444,6 +1449,8 @@ function renderBathroomMap() {
     <form id="bathroom-form" hidden>
       <label for="bathroom-name">Nombre del lugar</label>
       <input id="bathroom-name" maxlength="100" placeholder="Ej. Culture Espresso">
+      <label for="bathroom-rating">Cacómetro</label>
+      <select id="bathroom-rating">${bathroomRatingOptions()}</select>
       <button class="stop-action">Guardar pin</button>
     </form>
     <p id="bathroom-status" role="status"></p>
@@ -1451,6 +1458,7 @@ function renderBathroomMap() {
   const mapElement = document.getElementById('bathroom-map');
   const form = document.getElementById('bathroom-form');
   const name = document.getElementById('bathroom-name');
+  const rating = document.getElementById('bathroom-rating');
   const location = document.getElementById('bathroom-location');
   const status = document.getElementById('bathroom-status');
   const list = document.getElementById('bathroom-list');
@@ -1471,7 +1479,9 @@ function renderBathroomMap() {
     if (!places.length) list.textContent = 'Todavía no hay pines.';
     places.forEach((place, index) => {
       const coordinates = [place.lat, place.lng];
-      if (markers) L.marker(coordinates).addTo(markers).bindPopup(esc(place.name));
+      const score = Number.isInteger(place.rating) && place.rating >= 1 && place.rating <= 5 ? place.rating : null;
+      const popup = esc(place.name) + (score ? '<br>' + '💩'.repeat(score) + ' (' + score + '/5)' : '');
+      if (markers) L.marker(coordinates).addTo(markers).bindPopup(popup);
       const row = document.createElement('div');
       row.className = 'finrow';
       const label = document.createElement('span');
@@ -1492,7 +1502,22 @@ function renderBathroomMap() {
         if (confirm('¿Borrar este pin?')) savePlaces(places.filter((_, i) => i !== index));
       };
       row.append(remove);
-      list.append(row);
+      const ratingLabel = document.createElement('label');
+      ratingLabel.textContent = 'Cacómetro ';
+      const ratingSelect = document.createElement('select');
+      ratingSelect.setAttribute('aria-label', 'Cacómetro: ' + place.name);
+      ratingSelect.innerHTML = bathroomRatingOptions(score);
+      ratingSelect.onchange = () => {
+        const updated = {...place, rating: Number(ratingSelect.value) || null};
+        if (savePlaces(places.map((item, i) => i === index ? updated : item))) {
+          status.textContent = 'Calificación guardada.';
+          list.querySelectorAll('select')[index]?.focus({preventScroll: true});
+        } else {
+          ratingSelect.value = score ?? '';
+        }
+      };
+      ratingLabel.append(ratingSelect);
+      list.append(row, ratingLabel);
     });
   }
   function savePlaces(updatedPlaces) {
@@ -1534,7 +1559,7 @@ function renderBathroomMap() {
   };
   form.onsubmit = event => {
     event.preventDefault();
-    if (!point || !savePlaces([...places, {lat: point.lat, lng: point.lng, name: name.value.trim() || 'Parada #' + (places.length + 1)}])) return;
+    if (!point || !savePlaces([...places, {lat: point.lat, lng: point.lng, name: name.value.trim() || 'Parada #' + (places.length + 1), rating: Number(rating.value) || null}])) return;
     point = null;
     draftMarker?.remove();
     form.reset();
