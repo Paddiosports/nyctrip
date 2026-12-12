@@ -178,6 +178,8 @@ body.pretrip .stop-search{display:none}
 .bathroom-score-option:focus-within{outline:2px solid #e6cf9e;outline-offset:2px}
 .bathroom-score-option input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 .bathroom-mascot{position:relative;display:inline-grid;place-items:center;width:27px;height:38px;font-size:23px;line-height:1;isolation:isolate}
+.bathroom-pin{display:grid;place-items:center;border:1px solid #b9945a;border-radius:50%;background:#142437;box-shadow:0 2px 7px #0008}
+.bathroom-map-popup p{margin:6px 0 0}
 .bathroom-mascot span{position:absolute;top:0;left:50%;transform:translateX(-50%) rotate(-12deg);font-size:15px}
 </style><div id="offlineindicator" hidden style="position:fixed;bottom:10px;left:10px;z-index:19;background:#172b40;color:white;border-radius:12px;padding:5px 10px;font-size:11px">Offline · copia local</div><div class="topmenu"><button id="profilequick" hidden aria-label="Abrir mi pasaporte" onclick="goTab(14)" style="position:absolute;right:calc(100% + 8px);top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:50%;padding:0;overflow:hidden;border:1px solid #ffffff70;background:#172b40;color:#fff;align-items:center;justify-content:center"><svg id="profilefallback" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/></svg><img id="profilethumb" alt="" hidden style="width:100%;height:100%;object-fit:cover"></button><button id="menutoggle" aria-label="Menú" aria-expanded="false" onclick="toggleMenu()">☰</button><div class="menupanel" id="menupanel" hidden></div></div><button id="expensefab" hidden onclick="goTab(10);setTimeout(()=>document.getElementById('expenseform')?.scrollIntoView({behavior:'smooth'}),250)">+ Add expense</button><header><small>THE WINTER EDITION</small><h1>New York, together.</h1><div class="count" id="countdown"></div><button id="login">Sign in with Google</button><p id="notice"></p></header><main><nav id="nav"></nav>
 <form id="stop-search" class="stop-search" role="search" aria-label="Buscar en el itinerario">
@@ -1483,7 +1485,7 @@ function renderBathroomMap() {
     const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
     if (Array.isArray(saved)) places = saved;
   } catch {}
-  let map, markers, draftMarker, point;
+  let map, markers, draftMarker, point, locatingIndex = null;
   view.innerHTML = `<article class="bathroom-panel">
     <h2><span class="bathroom-mascot" aria-hidden="true">💩<span>${accessory}</span></span> Cacómetro</h2>
     <form id="bathroom-form">
@@ -1495,11 +1497,13 @@ function renderBathroomMap() {
       ${bathroomScoreFields('bathroom-new', {}, accessory)}
       <button class="stop-action">Guardar visita</button>
     </form>
-    <details class="bathroom-map-tools" id="bathroom-map-tools">
-      <summary>Ver mapa y ubicación</summary>
+    <details class="bathroom-map-tools" id="bathroom-map-tools" open>
+      <summary>Mapa de Nueva York</summary>
       <button class="stop-action" id="bathroom-location" type="button">Usar mi ubicación</button>
+      <button class="stop-action" id="bathroom-overview" type="button">Ver todas</button>
       <div id="bathroom-map" aria-label="Mapa de Nueva York"></div>
-      <small>Toca el mapa para marcar un lugar.</small>
+      <p id="bathroom-map-status" role="status"></p>
+      <small>Las visitas con ubicación aparecen en el mapa.</small>
     </details>
     <p id="bathroom-status" role="status"></p>
     <h3>Mis visitas</h3>
@@ -1508,6 +1512,7 @@ function renderBathroomMap() {
     </article>`;
   const mapElement = document.getElementById('bathroom-map');
   const mapTools = document.getElementById('bathroom-map-tools');
+  const mapStatus = document.getElementById('bathroom-map-status');
   const search = document.getElementById('bathroom-search');
   const searchStatus = document.getElementById('bathroom-search-status');
   const searchResults = document.getElementById('bathroom-search-results');
@@ -1516,14 +1521,29 @@ function renderBathroomMap() {
   const location = document.getElementById('bathroom-location');
   const status = document.getElementById('bathroom-status');
   const list = document.getElementById('bathroom-list');
+  function hasCoordinates(place) {
+    return Number.isFinite(place.lat) && Number.isFinite(place.lng);
+  }
   function showMarkers() {
-    markers?.clearLayers();
     if (!markers) return;
-    places.forEach(place => {
-      if (Number.isFinite(place.lat) && Number.isFinite(place.lng)) {
-        L.marker([place.lat, place.lng]).addTo(markers).bindPopup(esc(place.name));
-      }
+    markers.clearLayers();
+    const icon = L.divIcon({
+      className: 'bathroom-pin',
+      html: `<span class="bathroom-mascot" aria-hidden="true">💩<span>${accessory}</span></span>`,
+      iconSize: [42, 42], iconAnchor: [21, 21], popupAnchor: [0, -19]
     });
+    places.filter(hasCoordinates).forEach(place => {
+      const scores = Object.entries(bathroomScores).map(([key, label]) => {
+        const score = savedBathroomScore(place, key);
+        return `<p>${label} · ${score === null ? 'Sin calificar' : score + '/5'}</p>`;
+      }).join('');
+      L.marker([place.lat, place.lng], {icon, title: place.name}).addTo(markers)
+        .bindPopup(`<div class="bathroom-map-popup"><strong>${esc(place.name)}</strong>${scores}</div>`);
+    });
+  }
+  function fitBathroomMap() {
+    const points = places.filter(hasCoordinates).map(place => [place.lat, place.lng]);
+    if (map && points.length) map.fitBounds(points, {padding: [31, 31], maxZoom: 15});
   }
   function showDraft() {
     draftMarker?.remove();
@@ -1541,15 +1561,21 @@ function renderBathroomMap() {
         maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
       }).addTo(map);
       markers = L.layerGroup().addTo(map);
-      map.on('click', event => selectPoint(event.latlng));
+      map.on('click', event => selectMapPoint(event.latlng));
       showMarkers();
       showDraft();
+      fitBathroomMap();
     }
     map.invalidateSize();
     if (coordinates) map.setView(coordinates, 17);
   }
+  document.getElementById('bathroom-overview').onclick = fitBathroomMap;
   mapTools.ontoggle = () => {
-    if (mapTools.open) openMap(point);
+    if (mapTools.open) openMap();
+    else {
+      locatingIndex = null;
+      mapStatus.textContent = '';
+    }
   };
   function showPlaces() {
     showMarkers();
@@ -1571,6 +1597,7 @@ function renderBathroomMap() {
         const updated = {...current, [field]: value};
         if (field === 'quality') delete updated.rating;
         if (savePlaces(places.map((item, i) => i === index ? updated : item))) {
+          showMarkers();
           status.textContent = 'Calificación guardada.';
         } else {
           document.getElementById(`bathroom-saved-${index}-${field}-${savedBathroomScore(current, field) ?? 'none'}`).checked = true;
@@ -1578,26 +1605,28 @@ function renderBathroomMap() {
       };
       const actions = document.createElement('div');
       actions.className = 'bathroom-entry-actions';
-      if (Number.isFinite(place.lat) && Number.isFinite(place.lng)) {
-        const show = document.createElement('button');
-        show.className = 'stop-action';
-        show.textContent = 'Ver en el mapa';
-        show.onclick = () => {
-          mapTools.open = true;
-          requestAnimationFrame(() => {
-            if (!mapTools.isConnected) return;
-            openMap([place.lat, place.lng]);
-            mapTools.scrollIntoView({block: 'nearest'});
-          });
-        };
-        actions.append(show);
-      }
+      const show = document.createElement('button');
+      show.className = 'stop-action';
+      show.textContent = hasCoordinates(place) ? 'Ver en el mapa' : 'Ubicar en el mapa';
+      show.onclick = () => {
+        locatingIndex = hasCoordinates(place) ? null : index;
+        mapStatus.textContent = locatingIndex === null ? '' : 'Toca el mapa para ubicar ' + place.name + '.';
+        mapTools.open = true;
+        openMap(hasCoordinates(place) ? [place.lat, place.lng] : undefined);
+        mapTools.scrollIntoView({block: 'nearest'});
+      };
+      actions.append(show);
       const remove = document.createElement('button');
       remove.className = 'stop-action';
       remove.textContent = 'Borrar';
       remove.setAttribute('aria-label', 'Borrar visita: ' + place.name);
       remove.onclick = () => {
-        if (confirm('¿Borrar esta visita?') && savePlaces(places.filter((_, i) => i !== index))) showPlaces();
+        if (confirm('¿Borrar esta visita?') && savePlaces(places.filter((_, i) => i !== index))) {
+          locatingIndex = null;
+          mapStatus.textContent = '';
+          showPlaces();
+          fitBathroomMap();
+        }
       };
       actions.append(remove);
       row.append(actions);
@@ -1618,6 +1647,20 @@ function renderBathroomMap() {
     point = coordinates;
     showDraft();
     status.textContent = 'Ubicación seleccionada.';
+  }
+  function selectMapPoint(coordinates) {
+    if (locatingIndex === null) {
+      selectPoint(coordinates);
+      mapStatus.textContent = 'Ubicación seleccionada para la nueva visita.';
+      return;
+    }
+    const index = locatingIndex;
+    const {lat, lng} = coordinates;
+    if (!savePlaces(places.map((place, i) => i === index ? {...place, lat, lng} : place))) return;
+    locatingIndex = null;
+    status.textContent = '';
+    mapStatus.textContent = 'Ubicación guardada.';
+    showPlaces();
   }
   let searchRequest;
   name.addEventListener('input', () => {
@@ -1696,7 +1739,7 @@ function renderBathroomMap() {
       location.disabled = false;
       const coordinates = {lat: coords.latitude, lng: coords.longitude};
       map?.setView(coordinates, 17);
-      selectPoint(coordinates);
+      selectMapPoint(coordinates);
     }, () => {
       if (!mapElement.isConnected) return;
       location.disabled = false;
@@ -1718,6 +1761,8 @@ function renderBathroomMap() {
     point = null;
     showDraft();
     showPlaces();
+    fitBathroomMap();
+    mapStatus.textContent = '';
     form.reset();
     searchRequest?.abort();
     searchRequest = null;
@@ -1726,6 +1771,7 @@ function renderBathroomMap() {
     status.textContent = 'Visita guardada.';
   };
   showPlaces();
+  openMap();
 }
 
 function render(){if(tab!==18&&bathroomMap){bathroomMap.remove();bathroomMap=null;}clearPrivateMediaUrls();document.body.classList.remove('pretrip');renderMenu();if(!stopResults.hidden)renderStopSearch();let tabs=['Resumen',...days.map(d=>d[0])];nav.innerHTML=tabs.map((t,i)=>'<button class="'+(tab===i?'active':'')+'" onclick="goTab('+i+')">'+esc(t)+'</button>').join('');if(tab===12){renderToday();return}if(tab===13){renderMap();return}if(tab===14){renderPassport();return}if(tab===15){renderMemories();return}if(tab===16){renderOffline();return}if(tab===17){renderTripAlbum();return}if(tab===18){renderBathroomMap();return}if(tab===0){view.innerHTML=(privateMode?'<article><button class="stop-action" onclick="goTab(17)">Ver álbum del viaje</button></article>':'')+days.map((d,i)=>'<article style="padding:0">'+cover(d,i)+'</article>').join('');return}if(tab===11&&privateMode){renderTickets();return}if(tab===10&&privateMode){renderFinance();return}let d=days[tab-1];if(!d)return;const stops=itineraryStopsForDay(tab);view.innerHTML=cover(d,tab-1,true)+(privateMode?upNextMarkup(tab):'')+renderDailyLook(tab-1)+'<section class="itinerary" aria-labelledby="itinerary-title"><h2 id="itinerary-title">Itinerario</h2><div class="stop-list">'+stops.map(itineraryStop).join('')+'</div></section>'+(privateMode?dayCloseMarkup(tab):'');if(privateMode){loadUpNext();loadDayClose()}if(privateMode)view.querySelectorAll('.daily-look-options:not([hidden])').forEach(loadPanelPhotos);if(privateMode)stops.forEach(({key})=>showFiles('trip-photos',key))}
