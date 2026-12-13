@@ -1543,6 +1543,20 @@ function bathroomScoreFields(prefix, place, accessory) {
       }).join('')}</div></fieldset>`;
   }).join('');
 }
+function mergePrivateVisits(current,imports,seen) {
+  const normalize=s=>String(s).normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g,'');
+  const result=current.slice();
+  for(const item of imports){
+    if(!item?.id||seen.has(item.id)||!item.name||!Number.isFinite(item.lat)||!Number.isFinite(item.lng))continue;
+    const labels=[item.name,...(item.aliases||[])].map(normalize);
+    const idx=result.findIndex(place=>place.importId===item.id||labels.includes(normalize(place.name)));
+    const prev=result[idx]||{};
+    const next={name:item.name,lat:item.lat,lng:item.lng,...prev,importId:item.id,quality:item.quality,cleanliness:item.cleanliness};
+    if(idx<0)result.push(next);else result[idx]=next;
+    seen.add(item.id);
+  }
+  return result;
+}
 function renderBathroomMap() {
   bathroomMap?.remove();
   bathroomMap = null;
@@ -1844,6 +1858,24 @@ function renderBathroomMap() {
   };
   showPlaces();
   openMap();
+  async function importPrivateVisits(){
+    const uid=offlineUser.id;
+    const logKey=storageKey+'-imports';
+    try{
+      const {data,error}=await db.from('trip_passports').select('bathroom_imports').eq('user_id',uid).maybeSingle();
+      if(error||!form.isConnected||!privateMode||offlineUser?.id!==uid||!data?.bathroom_imports?.length)return;
+      const seen=new Set(JSON.parse(localStorage.getItem(logKey)||'[]'));
+      const before=seen.size;
+      const current=JSON.parse(localStorage.getItem(storageKey)||'[]');
+      if(!Array.isArray(current))return;
+      const updated=mergePrivateVisits(current,data.bathroom_imports,seen);
+      if(seen.size===before||!savePlaces(updated))return;
+      localStorage.setItem(logKey,JSON.stringify([...seen]));
+      showPlaces();
+      if(!point&&locatingIndex===null)fitBathroomMap();
+    }catch{if(form.isConnected)status.textContent='No se pudieron importar las visitas. Vuelve a abrir el mapa.'}
+  }
+  importPrivateVisits();
 }
 
 function render(){if(!privateMode)previewCache.clear();queueMicrotask(loadPhotos);if(tab!==18&&bathroomMap){bathroomMap.remove();bathroomMap=null;}clearPrivateMediaUrls();document.body.classList.remove('pretrip');renderMenu();if(!stopResults.hidden)renderStopSearch();let tabs=['Resumen',...days.map(d=>d[0])];nav.innerHTML=tabs.map((t,i)=>'<button class="'+(tab===i?'active':'')+'" onclick="goTab('+i+')">'+esc(t)+'</button>').join('');if(tab===12){renderToday();return}if(tab===13){renderMap();return}if(tab===14){renderPassport();return}if(tab===15){renderMemories();return}if(tab===16){renderOffline();return}if(tab===17){renderTripAlbum();return}if(tab===18){renderBathroomMap();return}if(tab===0){view.innerHTML=(privateMode?'<article><button class="stop-action" onclick="goTab(17)">Ver álbum del viaje</button></article>':'')+days.map((d,i)=>'<article style="padding:0">'+cover(d,i)+'</article>').join('');return}if(tab===11&&privateMode){renderTickets();return}if(tab===10&&privateMode){renderFinance();return}let d=days[tab-1];if(!d)return;const stops=itineraryStopsForDay(tab);view.innerHTML=cover(d,tab-1,true)+(privateMode?upNextMarkup(tab):'')+renderDailyLook(tab-1)+'<section class="itinerary" aria-labelledby="itinerary-title"><h2 id="itinerary-title">Itinerario</h2><div class="stop-list">'+stops.map(itineraryStop).join('')+'</div></section>'+(privateMode?dayCloseMarkup(tab):'');if(privateMode){loadUpNext();const close=view.querySelector('#day-close');if(close)dayObserver.observe(close)}if(privateMode)view.querySelectorAll('.daily-look-options:not([hidden])').forEach(loadPanelPhotos);if(privateMode)view.querySelectorAll('.itinerary-stop').forEach(el=>dayObserver.observe(el))}
