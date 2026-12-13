@@ -337,9 +337,12 @@ async function showFiles(bucket,k,refreshCover=true){
     return;
   }
   const visible=links;
+  const [dayNumber,stopIndex]=k.split('-').map(Number);
+  const album=days[dayNumber-1]?.[2]?.[stopIndex]?.[5];
+  const albumCover=!cover&&Array.isArray(album)&&album.find(item=>item.cover&&!item.video);
   const featured=cover?{path:k+'/'+cover.name}:visible.find(link=>!link.video);
   const thumbnails=new Map();
-  if(featured&&(refreshCover||details?.open)){
+  if(featured&&((refreshCover&&!albumCover)||details?.open)){
     try{
       const options=details?.open?{limit:1000}:{limit:10,search:stopThumbnailPath(featured.path).split('/').pop()};
       const {data:cached}=await storage.list(k+'/_thumbs',options);
@@ -349,8 +352,16 @@ async function showFiles(bucket,k,refreshCover=true){
   }
   if(refreshCover&&coverSlot){
     coverSlot.replaceChildren();
-    if(featured){
-      const frame=storedStopPhoto(storage,k,featured.path,'Portada de la parada',thumbnails,'stop-cover');
+    if(albumCover||featured){
+      const frame=albumCover
+        ?stopPhotoFrame('',albumCover.label,()=>removeStopAlbumPhoto(k,albumCover.id),'stop-cover')
+        :storedStopPhoto(storage,k,featured.path,'Portada de la parada',thumbnails,'stop-cover');
+      if(albumCover){
+        const image=frame.querySelector('img');
+        if(albumCover.focusTop)image.style.objectPosition='center 22%';
+        stopPreviewTasks.set(image,{image,privateId:albumCover.id});
+        stopPreviewObserver.observe(image);
+      }
       const link=frame.querySelector('a');
       link.setAttribute('aria-label','Abrir detalles de la parada');
       link.onclick=event=>{
@@ -566,7 +577,7 @@ async function loadNextStopPreview(){
           const url=URL.createObjectURL(blob);
           privateMediaUrls.add(url);
           image.src=url;
-          image.parentElement.onclick=event=>{
+          if(!image.parentElement.classList.contains('stop-cover'))image.parentElement.onclick=event=>{
             event.preventDefault();
             window.open(url,'_blank','noopener');
           };
