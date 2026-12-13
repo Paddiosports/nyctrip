@@ -191,17 +191,32 @@ const db=window.supabase.createClient('https://hbbztxjnlvipdihpsbyq.supabase.co'
 const subjects=['Brooklyn Bridge','Manhattan Bridge','Dumbo, Brooklyn','Rockefeller Center Christmas Tree','New Amsterdam Theatre','Dyker Heights Christmas lights','High Line','National September 11 Memorial & Museum','New York City'];
 const fallbacks=['1518391846015-55a9cc003b25','1534430480872-3498386e7856','1519501025264-65ba15a82390','1485871981521-5b1fd3805eee','1500916434205-0c77489c6cf7','1518391846015-55a9cc003b25','1534430480872-3498386e7856','1519501025264-65ba15a82390','1485871981521-5b1fd3805eee'];
 let photos={},weather={},weatherState='Consultando pronóstico…';
-function cover(d,i,big=false){let photo=photos[i]?.url||'https://images.unsplash.com/photo-'+fallbacks[i]+'?w=1200&q=80';return `<div class="cover ${big?'dayhero':''}" style="background-image:linear-gradient(0deg,#10241eea 0%,#10241e25 100%),url('${esc(photo)}')" ${big?'':`onclick="goTab(${i+1})"`}><small>${d[0]} DIC · MAIN HIGHLIGHT</small><h2>${esc(highlights[i])}</h2><p>${esc(d[1])}</p><div class="weather">${weather[i]||weatherState}</div>${photos[i]?.source?`<a style="color:white;font-size:11px" href="${esc(photos[i].source)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Foto / créditos ↗</a>`:'<small style="font-size:10px;letter-spacing:0">Imagen ambiental de Nueva York</small>'}</div>`}
+function cover(d,i,big=false){let photo=photos[i]?.url||'https://images.unsplash.com/photo-'+fallbacks[i]+'?w=1200&q=80';return `<div data-day-cover="${i}" class="cover ${big?'dayhero':''}" style="background-image:linear-gradient(0deg,#10241eea 0%,#10241e25 100%),url('${esc(photo)}')" ${big?'':`onclick="goTab(${i+1})"`}><small>${d[0]} DIC · MAIN HIGHLIGHT</small><h2>${esc(highlights[i])}</h2><p>${esc(d[1])}</p><div class="weather">${weather[i]||weatherState}</div>${photos[i]?.source?`<a style="color:white;font-size:11px" href="${esc(photos[i].source)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Foto / créditos ↗</a>`:'<small style="font-size:10px;letter-spacing:0">Imagen ambiental de Nueva York</small>'}</div>`}
 function countdown(){let now=new Date(),parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Tijuana',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now),p=Object.fromEntries(parts.map(x=>[x.type,x.value])),n=Math.round((Date.UTC(2026,11,8)-Date.UTC(+p.year,+p.month-1,+p.day))/86400000);document.getElementById('countdown').textContent=n>0?`Faltan ${n} ${n===1?'día':'días'} para el viaje`:n>=-8?'¡Estamos en Nueva York!':'New York · nuestros recuerdos';}
 function weatherLabel(c){return c===0?'☀ Despejado':c<=3?'☁ Nublado':c<=48?'Niebla':c>=71&&c<=77||c===85||c===86?'❄ Nieve':c>=95?'Tormenta':'☂ Precipitación';}
-async function loadWeather(){try{let r=await fetch('https://api.open-meteo.com/v1/forecast?latitude=40.7128&longitude=-74.0060&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=America%2FNew_York&forecast_days=16');if(!r.ok)throw Error();let j=(await r.json()).daily;for(let i=0;i<9;i++){let k=j.time.indexOf('2026-12-'+String(i+8).padStart(2,'0'));if(k>=0&&j.temperature_2m_max[k]!=null&&j.temperature_2m_min[k]!=null)weather[i]=`${j.weather_code[k]==null?'':weatherLabel(j.weather_code[k])+' · '}${Math.round(j.temperature_2m_min[k])}° / ${Math.round(j.temperature_2m_max[k])}°C · Precip. ${j.precipitation_probability_max[k]??'—'}%`; }weatherState='Pronóstico aún fuera de rango';}catch{weatherState='Pronóstico no disponible · reintentar al abrir';}render();}
-async function loadPhotos(){await Promise.all(subjects.map(async (q,i)=>{try{let r=await fetch('https://en.wikipedia.org/w/api.php?origin=*&action=query&format=json&redirects=1&prop=pageimages%7Cinfo&inprop=url&pithumbsize=1200&titles='+encodeURIComponent(q));let j=await r.json(),p=Object.values(j.query.pages)[0];if(p.thumbnail?.source)photos[i]={url:p.thumbnail.source,source:p.fullurl};}catch{}}));render();}
+async function loadWeather(){try{let r=await fetch('https://api.open-meteo.com/v1/forecast?latitude=40.7128&longitude=-74.0060&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=America%2FNew_York&forecast_days=16');if(!r.ok)throw Error();let j=(await r.json()).daily;for(let i=0;i<9;i++){let k=j.time.indexOf('2026-12-'+String(i+8).padStart(2,'0'));if(k>=0&&j.temperature_2m_max[k]!=null&&j.temperature_2m_min[k]!=null)weather[i]=`${j.weather_code[k]==null?'':weatherLabel(j.weather_code[k])+' · '}${Math.round(j.temperature_2m_min[k])}° / ${Math.round(j.temperature_2m_max[k])}°C · Precip. ${j.precipitation_probability_max[k]??'—'}%`; }weatherState='Pronóstico aún fuera de rango';}catch{weatherState='Pronóstico no disponible · reintentar al abrir';}
+  view.querySelectorAll('[data-day-cover]').forEach(el=>{
+    el.querySelector('.weather').textContent=weather[el.dataset.dayCover]||weatherState;
+  });
+}
+const requestedCovers=new Set();
+function loadPhotos(){
+  view.querySelectorAll('[data-day-cover]').forEach(async el=>{
+    const i=Number(el.dataset.dayCover),q=subjects[i];
+    if(!q||requestedCovers.has(i))return;
+    requestedCovers.add(i);
+try{let r=await fetch('https://en.wikipedia.org/w/api.php?origin=*&action=query&format=json&redirects=1&prop=pageimages%7Cinfo&inprop=url&pithumbsize=1200&titles='+encodeURIComponent(q));let j=await r.json(),p=Object.values(j.query.pages)[0];if(p.thumbnail?.source)photos[i]={url:p.thumbnail.source,source:p.fullurl};}catch{}
+    if(photos[i])view.querySelectorAll('[data-day-cover="'+i+'"]').forEach(node=>{
+      node.outerHTML=cover(days[i],i,node.classList.contains('dayhero'));
+    });
+  });
+}
 
 
 async function refreshProfileQuick(){const b=document.getElementById('profilequick'),img=document.getElementById('profilethumb'),fallback=document.getElementById('profilefallback');b.hidden=!privateMode;b.style.display=privateMode?'flex':'none';img.hidden=true;img.style.display='none';img.removeAttribute('src');fallback.style.display='block';if(!privateMode)return;const {data:{user}}=await db.auth.getUser();if(!user||!privateMode)return;const {data}=await db.from('trip_passports').select('photo').eq('user_id',user.id).maybeSingle();const {data:{session}}=await db.auth.getSession();if(!privateMode||session?.user?.id!==user.id)return;if(data?.photo&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(data.photo)){img.src=data.photo;img.hidden=false;img.style.display='block';fallback.style.display='none'}}
-const queueKey='nyc-pending-v1';function pendingRows(){try{return JSON.parse(localStorage.getItem(queueKey)||'[]')}catch{return []}}function storeQueue(q){localStorage.setItem(queueKey,JSON.stringify(q));syncLabel()}function syncLabel(){const el=document.getElementById('offlineindicator');if(!el)return;const n=pendingRows().filter(x=>x.uid===offlineUser?.id).length;el.hidden=n===0&&navigator.onLine;el.textContent=(navigator.onLine?'Sync':'Offline')+(n?' · '+n+' pendientes':' · copia local')}function enqueue(table,row,receiptData=null){if(!offlineUser?.id)throw Error('Inicia sesión primero');storeQueue([...pendingRows(),{uid:offlineUser.id,table,row,receiptData}]);if(navigator.onLine)flushQueue()}let syncing=false;async function flushQueue(){if(syncing||!navigator.onLine||!offlineUser)return;syncing=true;try{const {data:{user}}=await db.auth.getUser();if(!user||user.id!==offlineUser.id)return;for(const q of pendingRows().filter(x=>x.uid===user.id)){if(q.receiptData){const blob=await (await fetch(q.receiptData)).blob();const u=await db.storage.from('trip-photos').upload(q.row.receipt,blob,{contentType:blob.type,upsert:false});if(u.error&&!/already exists|duplicate/i.test(u.error.message))throw u.error}const {error}=await db.from(q.table).insert(q.row);if(error&&error.code!=='23505')throw error;storeQueue(pendingRows().filter(x=>x.row.id!==q.row.id));const key=q.table==='trip_memories'?'memories':'expenses';const saved=localRead(key);localWrite(key,[q.row,...saved.filter(x=>x.id!==q.row.id)])}}catch(e){console.warn('Pending sync',e)}finally{syncing=false;syncLabel()}}function localRead(key){try{return JSON.parse(localStorage.getItem('nyc-list-'+offlineUser?.id+'-'+key)||'[]')}catch{return []}}function localWrite(key,rows){try{localStorage.setItem('nyc-list-'+offlineUser?.id+'-'+key,JSON.stringify(rows))}catch{}}async function readList(table,key){let rows=localRead(key);if(navigator.onLine){try{const r=await db.from(table).select('*').order('created_at',{ascending:false});if(!r.error){rows=r.data||[];localWrite(key,rows)}}catch{}}const q=pendingRows().filter(x=>x.uid===offlineUser?.id&&x.table===table).map(x=>x.row);return [...q,...rows.filter(x=>!q.some(y=>y.id===x.id))]}window.addEventListener('online',()=>{syncLabel();flushQueue()});setInterval(()=>{if(navigator.onLine)flushQueue()},30000);function receiptToData(f){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(f)})}
+const queueKey='nyc-pending-v1';function pendingRows(){try{return JSON.parse(localStorage.getItem(queueKey)||'[]')}catch{return []}}function storeQueue(q){localStorage.setItem(queueKey,JSON.stringify(q));syncLabel()}function syncLabel(){const el=document.getElementById('offlineindicator');if(!el)return;const n=pendingRows().filter(x=>x.uid===offlineUser?.id).length;el.hidden=n===0&&navigator.onLine;el.textContent=(navigator.onLine?'Sync':'Offline')+(n?' · '+n+' pendientes':' · copia local')}function enqueue(table,row,receiptData=null){if(!offlineUser?.id)throw Error('Inicia sesión primero');storeQueue([...pendingRows(),{uid:offlineUser.id,table,row,receiptData}]);if(navigator.onLine)flushQueue()}let syncing=false;async function flushQueue(){if(syncing||!navigator.onLine||!offlineUser||!pendingRows().some(x=>x.uid===offlineUser.id))return;syncing=true;try{const {data:{user}}=await db.auth.getUser();if(!user||user.id!==offlineUser.id)return;for(const q of pendingRows().filter(x=>x.uid===user.id)){if(q.receiptData){const blob=await (await fetch(q.receiptData)).blob();const u=await db.storage.from('trip-photos').upload(q.row.receipt,blob,{contentType:blob.type,upsert:false});if(u.error&&!/already exists|duplicate/i.test(u.error.message))throw u.error}const {error}=await db.from(q.table).insert(q.row);if(error&&error.code!=='23505')throw error;storeQueue(pendingRows().filter(x=>x.row.id!==q.row.id));const key=q.table==='trip_memories'?'memories':'expenses';const saved=localRead(key);localWrite(key,[q.row,...saved.filter(x=>x.id!==q.row.id)])}}catch(e){console.warn('Pending sync',e)}finally{syncing=false;syncLabel()}}function localRead(key){try{return JSON.parse(localStorage.getItem('nyc-list-'+offlineUser?.id+'-'+key)||'[]')}catch{return []}}function localWrite(key,rows){try{localStorage.setItem('nyc-list-'+offlineUser?.id+'-'+key,JSON.stringify(rows))}catch{}}async function readList(table,key,fields='*'){let rows;if(navigator.onLine){try{const r=await db.from(table).select(fields).order('created_at',{ascending:false});if(!r.error){rows=r.data||[];if(fields==='*')localWrite(key,rows)}}catch{}}rows??=localRead(key);const q=pendingRows().filter(x=>x.uid===offlineUser?.id&&x.table===table).map(x=>x.row);return [...q,...rows.filter(x=>!q.some(y=>y.id===x.id))]}window.addEventListener('online',()=>{syncLabel();flushQueue()});setInterval(()=>{if(navigator.onLine)flushQueue()},30000);function receiptToData(f){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(f)})}
 const offlineKey='nyc-offline-pack-v1';let offlinePack=null;try{offlinePack=JSON.parse(localStorage.getItem(offlineKey)||'null')}catch{}let offlineUser=null;function clearOffline(){offlinePack=null;offlineUser=null;localStorage.removeItem(offlineKey)}function packRow(id){return offlinePack?.uid===offlineUser?.id?offlinePack.rows?.find(x=>x.id===id):null}async function readTripRow(id){if(!navigator.onLine){const row=packRow(id);return {data:row||null,error:row?null:{message:'Documento no descargado'}}}try{const r=await db.from('trip_private').select('payload').eq('id',id).single();if(!r.error)return r;const row=packRow(id);return row?{data:row,error:null}:r}catch(e){const row=packRow(id);return {data:row,error:row?null:e}}}async function renderOffline(){view.innerHTML='<article><h2>Travel Offline Pack</h2><p>Guarda una copia privada en este dispositivo antes de salir.</p><p id="packstatus">'+(offlinePack?.uid===offlineUser?.id?'Última descarga: '+esc(new Date(offlinePack.at).toLocaleString()):'Aún no descargado')+'</p><button id="packdownload">Descargar / actualizar</button> <button id="packclear">Eliminar copia local</button><p><small>Incluye itinerario, confirmaciones, PDFs disponibles y perfil. Gastos y recuerdos se guardan localmente y se sincronizan al volver a conectarte. Mapas en vivo y Ticketmaster requieren conexión. No es una copia cifrada; usa un dispositivo personal.</small></p></article>';document.getElementById('packclear').onclick=()=>{clearOffline();renderOffline()};document.getElementById('packdownload').onclick=async()=>{const st=document.getElementById('packstatus');if(!navigator.onLine){st.textContent='Conéctate a internet para descargar.';return}try{const {data:{user}}=await db.auth.getUser();if(!user||!privateMode)throw Error('Inicia sesión');const ids=['trip','ticket_index','pdf_museum911','pdf_balloon','confirmation_jazz','confirmation_hockey','confirmation_amnh','confirmation_aladdin','confirmation_lysee','confirmation_flights','confirmation_hotel','confirmation_nba'];const [a,b,c]=await Promise.all([db.from('trip_private').select('id,payload').in('id',ids),db.from('trip_passports').select('*').eq('user_id',user.id).maybeSingle(),db.from('trip_memories').select('category').eq('user_id',user.id)]);if(a.error||b.error||c.error)throw Error(a.error?.message||b.error?.message||c.error?.message);if(!a.data.some(x=>x.id==='trip'))throw Error('No se encontró el itinerario');const p={uid:user.id,at:Date.now(),rows:a.data,profile:b.data,stamps:c.data};localStorage.setItem(offlineKey,JSON.stringify(p));offlinePack=p;offlineUser=user;await Promise.all([readList('trip_expense_log','expenses'),readList('trip_memories','memories')]);st.textContent='Guardado en este dispositivo · '+a.data.length+' registros'+(a.data.length<ids.length?' · algunos documentos no disponibles':'')}catch(e){st.textContent='No se pudo descargar: '+e.message}}}if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});window.addEventListener('online',()=>{syncLabel()});window.addEventListener('offline',()=>{syncLabel()});
-async function loadPrivate(){const {data:{session}}=await db.auth.getSession();offlineUser=session?.user||null;if(offlinePack&&offlinePack.uid!==offlineUser?.id)clearOffline();if(session?.user)offlineUser=session.user;let {data,error}=await readTripRow('trip');privateMode=!!data&&!error&&!!offlineUser;trip=privateMode?data.payload:null;days=privateMode?trip.days:publicDays;const remembered=isAdventureDay()&&!sessionStorage.getItem('nyc-adventure-opened')?12:(history.state?.nycTab??Number(sessionStorage.getItem('nyc-tab')??12));tab=Number.isInteger(remembered)&&remembered>=0&&remembered<=17&&(privateMode||remembered<=9||remembered===12||remembered===13)?remembered:12;history.replaceState({...history.state,nycTab:tab},'');login.textContent=privateMode?'Cerrar sesión':'Sign in with Google';notice.textContent=privateMode?'Acceso privado':'Modo visitante';render();refreshProfileQuick();syncLabel();flushQueue()}
+let loginRun=0;async function loadPrivate(){const run=++loginRun;const {data:{session}}=await db.auth.getSession();offlineUser=session?.user||null;if(offlinePack&&offlinePack.uid!==offlineUser?.id)clearOffline();if(session?.user)offlineUser=session.user;let {data,error}=await readTripRow('trip');if(run!==loginRun)return;privateMode=!!data&&!error&&!!offlineUser;trip=privateMode?data.payload:null;days=privateMode?trip.days:publicDays;const remembered=isAdventureDay()&&!sessionStorage.getItem('nyc-adventure-opened')?12:(history.state?.nycTab??Number(sessionStorage.getItem('nyc-tab')??12));tab=Number.isInteger(remembered)&&remembered>=0&&remembered<=17&&(privateMode||remembered<=9||remembered===12||remembered===13)?remembered:12;history.replaceState({...history.state,nycTab:tab},'');login.textContent=privateMode?'Cerrar sesión':'Sign in with Google';notice.textContent=privateMode?'Acceso privado':'Modo visitante';render();refreshProfileQuick();syncLabel();flushQueue()}
 login.onclick=async()=>{if(privateMode){if(pendingRows().some(x=>x.uid===offlineUser?.id)){alert('Sincroniza los registros pendientes antes de cerrar sesión.');return}localStorage.removeItem('nyc-list-'+offlineUser?.id+'-expenses');localStorage.removeItem('nyc-list-'+offlineUser?.id+'-memories');clearOffline();await db.auth.signOut({scope:'local'});await loadPrivate()}else{let {error}=await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+'/'}});if(error)notice.textContent=error.message}};
 async function saveField(field,value,rerender=true){
   if(!privateMode)return;
@@ -267,7 +282,7 @@ async function upload(bucket,k,files,input,cover=false){
   }finally{
     if(input)input.value='';
     controls.forEach(control=>{control.disabled=false});
-    if(saved)await showFiles(bucket,k);
+    if(saved){previewCache.clear();await showFiles(bucket,k)}
   }
 }
 async function showFiles(bucket,k,refreshCover=true){
@@ -280,7 +295,11 @@ async function showFiles(bucket,k,refreshCover=true){
   el.dataset.request=request;
   const current=()=>el.isConnected&&privateMode&&el.dataset.request===request;
   const storage=db.storage.from(bucket);
-  const {data,error}=await storage.list(k,{limit:1000});
+  if(!attachments)el.dataset.coverPending='1';
+  let data,error;
+  try{({data,error}=await storage.list(k,{limit:1000}))}
+  catch(e){error=e}
+  finally{if(current())delete el.dataset.coverPending}
   if(!current())return;
   el.replaceChildren();
   if(error){
@@ -447,6 +466,7 @@ function stopPhotoFrame(url,label,remove,linkClass=''){
   return frame;
 }
 async function removeStopPhoto(storage,key,path){
+  previewCache.clear();
   const {error}=await storage.remove([path]);
   if(error)throw error;
   await storage.remove([stopThumbnailPath(path)]).catch(()=>{});
@@ -492,9 +512,35 @@ async function makeStopThumbnail(blob){
     URL.revokeObjectURL(source);
   }
 }
+// Only fetch storage lists and closing stats near the viewport.
+const dayObserver=new IntersectionObserver(entries=>{
+  for(const {target,isIntersecting} of entries){
+    if(!isIntersecting||!target.isConnected||!privateMode)continue;
+    dayObserver.unobserve(target);
+    if(target.id==='day-close'){loadDayClose();continue}
+    const key=target.id.slice('itinerary-stop-'.length);
+    const gallery=document.getElementById('trip-photos'+key);
+    if(gallery&&!gallery.dataset.request)showFiles('trip-photos',key);
+  }
+},{rootMargin:'360px 0px'});
 const stopPreviewTasks=new WeakMap();
 const stopPreviewQueue=[];
-let loadingStopPreview=false;
+let loadingStopPreview=0;
+let originalPreviewTail=Promise.resolve();
+const previewCache=new Map();
+async function signedPreview(storage,path){
+  const key=offlineUser?.id+':'+path;
+  const previous=previewCache.get(key);
+  if(previous&&previous.until>Date.now())return previous.promise;
+  if(previewCache.size>=180)previewCache.delete(previewCache.keys().next().value);
+  const promise=storage.createSignedUrl(path,300);
+  previewCache.set(key,{promise,until:Date.now()+230000});
+  try{
+    const result=await promise;
+    if(!result.data?.signedUrl)previewCache.delete(key);
+    return result;
+  }catch(e){previewCache.delete(key);throw e}
+}
 const stopPreviewObserver=new IntersectionObserver(entries=>{
   for(const entry of entries){
     if(!entry.isIntersecting)continue;
@@ -506,12 +552,13 @@ const stopPreviewObserver=new IntersectionObserver(entries=>{
   loadNextStopPreview();
 });
 async function loadNextStopPreview(){
-  if(loadingStopPreview)return;
-  loadingStopPreview=true;
+  if(loadingStopPreview>=3||!stopPreviewQueue.length)return;
+  loadingStopPreview++;
   try{
     while(stopPreviewQueue.length){
       const {image,storage,path,thumbnails,privateId}=stopPreviewQueue.shift();
       if(!privateMode||!image.isConnected)continue;
+      if(stopPreviewQueue.length)loadNextStopPreview();
       if(privateId){
         try{
           const blob=await privateMediaBlob(privateId);
@@ -532,10 +579,11 @@ async function loadNextStopPreview(){
       try{
         const cached=thumbnails.get(thumbnailPath);
         if(cached){
-          const {data}=await storage.createSignedUrl(thumbnailPath,300);
+          const {data}=await signedPreview(storage,thumbnailPath);
           if(data?.signedUrl&&image.isConnected&&privateMode){
             image.onerror=()=>{
               image.onerror=null;
+              previewCache.delete(offlineUser?.id+':'+thumbnailPath);
               thumbnails.delete(thumbnailPath);
               stopPreviewQueue.push({image,storage,path,thumbnails});
               loadNextStopPreview();
@@ -544,30 +592,38 @@ async function loadNextStopPreview(){
             continue;
           }
         }
-        const {data,error}=await storage.createSignedUrl(path,300);
-        if(!image.isConnected||!privateMode)continue;
-        if(error||!data?.signedUrl)throw Error('Foto no disponible.');
-        const response=await fetch(data.signedUrl);
-        if(!image.isConnected||!privateMode)continue;
-        if(!response.ok)throw Error('No se pudo cargar la foto.');
-        const thumbnail=await makeStopThumbnail(await response.blob());
-        if(!image.isConnected||!privateMode)continue;
-        const preview=URL.createObjectURL(thumbnail);
-        privateMediaUrls.add(preview);
-        const release=()=>{
-          URL.revokeObjectURL(preview);
-          privateMediaUrls.delete(preview);
-        };
-        image.onload=release;
-        image.onerror=release;
-        image.src=preview;
-        const saved=await storage.upload(thumbnailPath,thumbnail,{...stopThumbnailOptions,upsert:false});
-        if(!saved.error)thumbnails.set(thumbnailPath,true);
+        // Decode only one full-size fallback at a time on low-memory phones.
+        const previous=originalPreviewTail;
+        let releaseSlot;
+        originalPreviewTail=new Promise(resolve=>{releaseSlot=resolve});
+        await previous;
+        try{
+          if(!image.isConnected||!privateMode)continue;
+          const {data,error}=await storage.createSignedUrl(path,300);
+          if(!image.isConnected||!privateMode)continue;
+          if(error||!data?.signedUrl)throw Error('Foto no disponible.');
+          const response=await fetch(data.signedUrl);
+          if(!image.isConnected||!privateMode)continue;
+          if(!response.ok)throw Error('No se pudo cargar la foto.');
+          const thumbnail=await makeStopThumbnail(await response.blob());
+          if(!image.isConnected||!privateMode)continue;
+          const preview=URL.createObjectURL(thumbnail);
+          privateMediaUrls.add(preview);
+          const release=()=>{
+            URL.revokeObjectURL(preview);
+            privateMediaUrls.delete(preview);
+          };
+          image.onload=release;
+          image.onerror=release;
+          image.src=preview;
+          const saved=await storage.upload(thumbnailPath,thumbnail,{...stopThumbnailOptions,upsert:false});
+          if(!saved.error)thumbnails.set(thumbnailPath,true);
+        }finally{releaseSlot()}
       }catch{
         if(image.isConnected)image.parentElement.classList.add('stop-preview-unavailable');
       }
     }
-  }finally{loadingStopPreview=false}
+  }finally{loadingStopPreview--}
 }
 function storedStopPhoto(storage,key,path,label,thumbnails,linkClass=''){
   const frame=stopPhotoFrame('',label,()=>removeStopPhoto(storage,key,path),linkClass);
@@ -610,7 +666,7 @@ function stopPhotoLink(url,label,className=''){
 }
 const privateMediaUrls=new Set();
 function clearPrivateMediaUrls(){
-  stopPreviewObserver.disconnect();
+  dayObserver.disconnect();stopPreviewObserver.disconnect();
   stopPreviewQueue.length=0;
   privateMediaUrls.forEach(url=>URL.revokeObjectURL(url));
   privateMediaUrls.clear();
@@ -763,16 +819,21 @@ async function saveStopPhoto(path,key,button){
 }
 function memoryPhoto(m){
   const style='width:100%;max-height:360px;object-fit:contain;border-radius:12px';
-  if(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.photo||''))return '<img style="'+style+'" src="'+esc(m.photo)+'" alt="Recuerdo">';
+  if(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.photo||''))return '<img loading="lazy" decoding="async" style="'+style+'" src="'+esc(m.photo)+'" alt="Recuerdo">';
   const path=tripPhotoPath(m.photo);
   return path?'<img hidden data-trip-photo="'+esc(path)+'" style="'+style+'" alt="Recuerdo del itinerario">':'';
 }
 async function fillTripPhotos(container){
   if(!navigator.onLine||!privateMode)return;
-  await Promise.all(Array.from(container.querySelectorAll('[data-trip-photo]'),async image=>{
-    const {data}=await db.storage.from('trip-photos').createSignedUrl(image.dataset.tripPhoto,300);
-    if(data&&privateMode&&image.isConnected){image.src=data.signedUrl;image.hidden=false}
-  }));
+  const storage=db.storage.from('trip-photos');
+  for(const image of container.querySelectorAll('[data-trip-photo]')){
+    const path=image.dataset.tripPhoto;
+    image.hidden=false;
+    image.decoding='async';
+    image.style.minHeight='84px';
+    stopPreviewTasks.set(image,{image,storage,path,thumbnails:new Map([[stopThumbnailPath(path),true]])});
+    stopPreviewObserver.observe(image);
+  }
 }
 function files(k){
   return `<div class="stop-media">
@@ -1058,8 +1119,8 @@ async function renderTripAlbum(){
   const dates=days.map((_,i)=>tripDayDate(i+1)).filter(date=>date<=nyNow().date||trip?.dayStories?.[date]);
   const ids=dates.map(date=>dayCloseRowId(date,userId));
   const [expenses,memories,stepResult]=await Promise.all([
-    readList('trip_expense_log','expenses'),
-    readList('trip_memories','memories'),
+    readList('trip_expense_log','expenses','id,amount,spent_on'),
+    readList('trip_memories','memories','id,title,note,created_at,user_id'),
     ids.length&&navigator.onLine?db.from('trip_private').select('id,payload').in('id',ids):Promise.resolve({data:[]})
   ]);
   if(!panel.isConnected||!privateMode||offlineUser?.id!==userId)return;
@@ -1126,8 +1187,8 @@ async function loadDayCloseStats(panel){
   const request=String(Number(panel.dataset.request||0)+1);
   panel.dataset.request=request;
   const [expenses,memories]=await Promise.all([
-    readList('trip_expense_log','expenses'),
-    readList('trip_memories','memories')
+    readList('trip_expense_log','expenses','id,amount,spent_on'),
+    readList('trip_memories','memories','id,title,note,created_at,user_id')
   ]);
   if(!panel.isConnected||!privateMode||offlineUser?.id!==userId||panel.dataset.request!==request)return;
   const date=panel.dataset.date;
@@ -1333,7 +1394,7 @@ function toggleStopDetails(details,key){
   openStopKeys.add(key);
   if(!privateMode)return;
   const gallery=document.getElementById('trip-photos'+key);
-  if(gallery&&!gallery.dataset.loaded)showFiles('trip-photos',key,!document.getElementById('stop-cover-'+key)?.hasChildNodes());
+  if(gallery&&!gallery.dataset.loaded&&!gallery.dataset.coverPending)showFiles('trip-photos',key,!document.getElementById('stop-cover-'+key)?.hasChildNodes());
   const tickets=document.getElementById('inline-ticket-'+key);
   if(tickets&&!tickets.dataset.loaded)loadStopConfirmation(tickets,key);
 }
@@ -1774,8 +1835,8 @@ function renderBathroomMap() {
   openMap();
 }
 
-function render(){if(tab!==18&&bathroomMap){bathroomMap.remove();bathroomMap=null;}clearPrivateMediaUrls();document.body.classList.remove('pretrip');renderMenu();if(!stopResults.hidden)renderStopSearch();let tabs=['Resumen',...days.map(d=>d[0])];nav.innerHTML=tabs.map((t,i)=>'<button class="'+(tab===i?'active':'')+'" onclick="goTab('+i+')">'+esc(t)+'</button>').join('');if(tab===12){renderToday();return}if(tab===13){renderMap();return}if(tab===14){renderPassport();return}if(tab===15){renderMemories();return}if(tab===16){renderOffline();return}if(tab===17){renderTripAlbum();return}if(tab===18){renderBathroomMap();return}if(tab===0){view.innerHTML=(privateMode?'<article><button class="stop-action" onclick="goTab(17)">Ver álbum del viaje</button></article>':'')+days.map((d,i)=>'<article style="padding:0">'+cover(d,i)+'</article>').join('');return}if(tab===11&&privateMode){renderTickets();return}if(tab===10&&privateMode){renderFinance();return}let d=days[tab-1];if(!d)return;const stops=itineraryStopsForDay(tab);view.innerHTML=cover(d,tab-1,true)+(privateMode?upNextMarkup(tab):'')+renderDailyLook(tab-1)+'<section class="itinerary" aria-labelledby="itinerary-title"><h2 id="itinerary-title">Itinerario</h2><div class="stop-list">'+stops.map(itineraryStop).join('')+'</div></section>'+(privateMode?dayCloseMarkup(tab):'');if(privateMode){loadUpNext();loadDayClose()}if(privateMode)view.querySelectorAll('.daily-look-options:not([hidden])').forEach(loadPanelPhotos);if(privateMode)stops.forEach(({key})=>showFiles('trip-photos',key))}
-document.getElementById('offlineindicator').hidden=navigator.onLine;countdown();render();loadWeather();loadPhotos();db.auth.getSession().then(()=>loadPrivate());db.auth.onAuthStateChange((event)=>{if(event==='SIGNED_OUT'||event==='SIGNED_IN'&&!privateMode)setTimeout(loadPrivate,0)});setInterval(countdown,60000);
+function render(){if(!privateMode)previewCache.clear();queueMicrotask(loadPhotos);if(tab!==18&&bathroomMap){bathroomMap.remove();bathroomMap=null;}clearPrivateMediaUrls();document.body.classList.remove('pretrip');renderMenu();if(!stopResults.hidden)renderStopSearch();let tabs=['Resumen',...days.map(d=>d[0])];nav.innerHTML=tabs.map((t,i)=>'<button class="'+(tab===i?'active':'')+'" onclick="goTab('+i+')">'+esc(t)+'</button>').join('');if(tab===12){renderToday();return}if(tab===13){renderMap();return}if(tab===14){renderPassport();return}if(tab===15){renderMemories();return}if(tab===16){renderOffline();return}if(tab===17){renderTripAlbum();return}if(tab===18){renderBathroomMap();return}if(tab===0){view.innerHTML=(privateMode?'<article><button class="stop-action" onclick="goTab(17)">Ver álbum del viaje</button></article>':'')+days.map((d,i)=>'<article style="padding:0">'+cover(d,i)+'</article>').join('');return}if(tab===11&&privateMode){renderTickets();return}if(tab===10&&privateMode){renderFinance();return}let d=days[tab-1];if(!d)return;const stops=itineraryStopsForDay(tab);view.innerHTML=cover(d,tab-1,true)+(privateMode?upNextMarkup(tab):'')+renderDailyLook(tab-1)+'<section class="itinerary" aria-labelledby="itinerary-title"><h2 id="itinerary-title">Itinerario</h2><div class="stop-list">'+stops.map(itineraryStop).join('')+'</div></section>'+(privateMode?dayCloseMarkup(tab):'');if(privateMode){loadUpNext();const close=view.querySelector('#day-close');if(close)dayObserver.observe(close)}if(privateMode)view.querySelectorAll('.daily-look-options:not([hidden])').forEach(loadPanelPhotos);if(privateMode)view.querySelectorAll('.itinerary-stop').forEach(el=>dayObserver.observe(el))}
+document.getElementById('offlineindicator').hidden=navigator.onLine;countdown();render();loadWeather();loadPrivate();db.auth.onAuthStateChange((event)=>{if(event==='SIGNED_OUT'||event==='SIGNED_IN'&&!privateMode)setTimeout(loadPrivate,0)});setInterval(countdown,60000);
 
 (()=>{const p=document.createElement('aside');p.id='kahlua-pop';p.style.cssText='position:fixed;right:0;bottom:0;z-index:9999;display:flex;align-items:flex-end;gap:5px;max-width:90vw;transform:translateY(120%);opacity:0;transition:transform .55s ease,opacity .55s ease;pointer-events:none';const bubble=document.createElement('div');bubble.style.cssText='background:#fff;color:#302b25;border-radius:18px 18px 3px 18px;padding:12px;margin-bottom:22px;max-width:170px;font:600 14px system-ui;box-shadow:0 3px 18px #0003';bubble.setAttribute('role','status');const img=new Image();img.alt='Kahlua';img.src='data:image/webp;base64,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';img.style.cssText='width:100px;height:125px;object-fit:contain;filter:drop-shadow(0 3px 5px #0003)';p.append(bubble,img);document.body.append(p);const kahluaSrc=img.src;const mikaSrc='data:image/webp;base64,UklGRswEAABXRUJQVlA4WAoAAAAQAAAASgAAWQAAQUxQSIUBAAARR6AgbQMWzshfRAQcPzohZds2t4pmUm0UB5kLFUkHeRRXJJ1IOiOpu9Gn5f3hw7zvfmplRP8duG0bSdTskfFP3H9s3sb3W2ZhF+gtfAAoDSwBnBpYAxi94OkuS5ugnRfALKmJdFQzAX0aAGCgPgEEATLhFyMlDB/gJgDAjP1yLtan3QP0tdtEQtoqMqSt4sGntIjq0xaxgt/o0j5iNb9Rp53HuoRmipVpu7HA79FLkNF7cOnaX84Od65vjrxrEdcRu0gXji5/qYg51DIbwaX6BxiYXSgpWiNuZeRc1FPNpJkZKSm3kARPyEPheK1ipL/q0DuWaotSj1wxV3gndC8YJe9GPpQjs/lCrjg3Mjd63QqCU2om7lTiNlxlJOO014P223Dboslm2eVfpeaTyyUteJnknBu95IML2rLkTjVrbqaZuEGyC6FMca8oFEtFpdgoapsFneBDEqRFKlMWqYJqoFVRraij5qJT6l0UqA/RSC1UnlmKYCUzkhspjJTMSlUZqY10DABWUDggIAMAAJASAJ0BKksAWgA/AXSxUqsmpKKnmSvRYCAJYwDLqvd2AJDKEq3qJkv6VmWHqy39ZgSGl8+Z6ykv1hd7tW+OzIZ/QIb55kMwLRZLYRmoqSzmvrh8ussQI0x0OpdZH1hb/zjOczgoZt2Dmk+bchwlz5wFh/00C8DIksAl1PnSw4GhZqIaQzsrVXVRJPfhYEwAZwrrTwzTgmldQRtgh4AA/vhIGhV15n3wzdI20j8WGcePSBVAzbV5DYcMlTtFepo6oc4kAvvFikuN+6F1apomTExVK3UJGhUpxiReAkZpFTRit9iUBBjIaDsTt5fNCW/ucFxGSiz2gAuTW+mfL596YmGD8BYEeUfcHDNyN7MARSfYGcz9bRZlFLYbFZ9FneOG2Wjg/KaUjsDOj426bczoNYHwYftBXVvyTClMlRuPfL60ZHkyX6l0X70RrIYpJEUSlQI55hSTpd7HtuC4vQ9kJLmb8/lTLJmDlqmNtfyXCi7MwCVmtp6ctlq/2qXSG6cmNHoB5irt+Jz1dL1lyaajg0Wppc82Y5c98EC2mNn88fVpLLad4HRRjgL59SpkBKdxD3DN5mNY3eGFNXJS6F+PkSj0mvIMr21tob6CLSapH4av5NM/wU5Do1ibY2Q2fJ+SkonDlTGVJP+a4KSEKnA9c0gAbmLl89KVv4OjCqXJ5Dgdam9sJxsVoLEq2sZWltrA4iF+CWNkr1KkcNWkDc3/mqQPOCM1xz5e1ZLnitP+KMBwKeMJJGABFLJut2Zzgo4DfE0jQk+ZY1fZfUhOc7zqyGoolYHCYMnxesHL45N0vckv3GRcDL5Stv8ywHl1wSDIgAAgh5QsInvV9SF5MYezz0Un7RFqJw6+ueFxthuFpkWmm31WyVBHur7XLZxkZcyQ25JnAGWA2qeuLpXzMOALvLm7bF46bmd3kg/iebaAFA3wiqaWrpnBjyp/pBJS1EhPH5fH2lqyEvII7H0PKf5c2QES8dJ6XRWTaPlq2tbdDPub0rN9QU0C26URHNo2Z/OELacW/yjb6UNefoO8RKIRjV55JHM+BZJ2KJzhonVZ7yAA';let mika=false;let hide;function show(){if(document.hidden)return;const d=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());if(d>'2026-12-16')return;let a=d<'2026-12-08'?['¿Y a mí sí me van a llevar? 🥺','¿Ya hicieron mi maleta?','Espero que hayan comprado tres boletos…']:d==='2026-12-16'?['¡¡¡HOY REGRESAN MIS HUMANOS!!! ❤️']:d==='2026-12-15'?['¡Ya falta un día para verlos! ❤️']:["oigan, entonces ya vamos a vivir con los abuelos?","me porté mal, o porque me abandonaron?","mis abuelos son aburridos, ya pueden venir ?","ehmmm, ¿hola?","¿están con otros perros, verdad?", "Ya mejor quédense allá, ya ni los recordamos"];mika=!mika;img.onload=null;img.src=mika?mikaSrc:kahluaSrc;img.alt=mika?'Mika':'Kahlua';p.style.left=mika?'0':'auto';p.style.right=mika?'auto':'0';p.style.flexDirection=mika?'row-reverse':'row';bubble.style.borderRadius=mika?'18px 18px 18px 3px':'18px 18px 3px 18px';if(mika)a=d<'2026-12-08'?['¿Y a mí sí me van a llevar?','¿Quién me va a consentir?']:d==='2026-12-16'?['¡Hoy regresan mis papás! ❤️']:d==='2026-12-15'?['¡Ya falta un día!','O regresan, o me enfermo']:["ya tengo alergias, venganse","Aquí les estoy cuidando al kks","ya los extraño","¿están con otros perros, verdad?", "Ya mejor quédense allá, ya ni los recordamos"];bubble.textContent=a[Math.floor(Math.random()*a.length)];p.style.transform='translateY(0)';p.style.opacity='1';clearTimeout(hide);hide=setTimeout(()=>{p.style.transform='translateY(120%)';p.style.opacity='0'},7000)}function again(){setTimeout(()=>{show();again()},60000)}img.onload=()=>{setTimeout(show,4000);again()};})();
 </script></html>
