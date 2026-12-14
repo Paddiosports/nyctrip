@@ -1524,8 +1524,9 @@ function itineraryStop({activity,day,key,plan}){
 }
 let bathroomMap;
 const bathroomScores = {cleanliness: 'Limpieza del baño', quality: 'Calidad del pastel'};
+const bathroomScoreOptions = [null, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
 function bathroomScore(value) {
-  return Number.isInteger(value) && value >= 1 && value <= 5 ? value : null;
+  return bathroomScoreOptions.includes(value) ? value : null;
 }
 function savedBathroomScore(place, key) {
   return bathroomScore(key === 'quality' ? place.quality ?? place.rating : place.cleanliness);
@@ -1534,7 +1535,7 @@ function bathroomScoreFields(prefix, place, accessory) {
   return Object.entries(bathroomScores).map(([key, label]) => {
     const selected = savedBathroomScore(place, key);
     return `<fieldset class="bathroom-score"><legend>${label}</legend>
-      <div class="bathroom-score-options">${[null, 1, 2, 3, 4, 5].map(score => {
+      <div class="bathroom-score-options">${bathroomScoreOptions.map(score => {
         const id = prefix + '-' + key + '-' + (score ?? 'none');
         return `<label class="bathroom-score-option" for="${id}">
           <input id="${id}" type="radio" name="${prefix}-${key}" data-score="${key}" value="${score ?? ''}" aria-label="${score === null ? 'Sin calificar' : score + ' de 5'}"${selected === score ? ' checked' : ''}>
