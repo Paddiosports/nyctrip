@@ -36,7 +36,8 @@
 .stop-hero:has(.stop-card-cover:not(:empty)){min-height:clamp(225px,54vw,330px)}
 .stop-card-cover{position:absolute;inset:0;z-index:-2}
 .stop-card-cover:empty{display:none}
-.stop-card-cover .cover-frame,.stop-card-cover .stop-cover{width:100%;height:100%;margin:0}
+.stop-card-cover .stop-photo-frame.cover-frame{position:absolute;inset:0;margin:0}
+.stop-card-cover .stop-cover{width:100%;height:100%;margin:0}
 .stop-card-cover .stop-cover{border-radius:0;aspect-ratio:auto}
 .stop-card-cover .stop-cover img{object-fit:cover;object-position:center 45%}
 .stop-hero::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:-1;background:linear-gradient(180deg,#08152280 0%,transparent 28%,#07131e22 42%,#06111deb 100%)}
