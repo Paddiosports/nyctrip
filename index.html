@@ -92,6 +92,17 @@
 .story-image{position:relative;display:block;aspect-ratio:16/9;overflow:hidden;border-radius:10px;background:#1e3242}
 .story-image img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .story-image img:not([src]){visibility:hidden}
+html:has(.trip-photo-viewer[open]){overflow:hidden}
+.trip-photo-viewer{inset:0;width:100%;max-width:none;height:100%;max-height:none;margin:0;border:0;box-sizing:border-box;background:#080b10;color:#f3f5f8;padding:max(8px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));overflow:hidden}
+.trip-photo-viewer[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.trip-photo-viewer::backdrop{background:#080b10}
+.trip-photo-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 0;font-variant-numeric:tabular-nums}
+.trip-photo-navigation{justify-content:center;gap:24px}
+.trip-photo-navigation[hidden]{display:none}
+.trip-photo-viewer .trip-photo-toolbar button{box-sizing:border-box;display:grid;place-items:center;width:48px;height:48px;padding:0;border:1px solid #566373;border-radius:50%;background:#1c2633;color:#fff;font:28px/1 system-ui;cursor:pointer}
+.trip-photo-viewer .trip-photo-toolbar button:disabled{opacity:.35;cursor:default}
+.trip-photo-stage{display:flex;flex-direction:column;justify-content:center;align-items:center;min-height:0;min-width:0;gap:8px;touch-action:pan-y pinch-zoom}
+.trip-photo-stage img{display:block;width:100%;height:100%;max-height:100%;object-fit:contain;border-radius:0;user-select:none}
 .story-quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
 .story-quotes blockquote{margin:0;padding:10px;border-left:2px solid #b99b61;background:#172b40;overflow-wrap:anywhere}
 .story-quotes p{margin:4px 0 0;white-space:pre-line}
@@ -375,12 +386,14 @@ async function showFiles(bucket,k,refreshCover=true){
   }
   if(!details?.open)return;
   el.dataset.loaded='true';
+  const photoPaths=visible.filter(link=>!link.video).map(link=>link.path);
   if(cover){
+    photoPaths.unshift(k+'/'+cover.name);
     const original=document.createElement('a');
     original.className='stop-action';
     original.href='#';
     original.textContent='Ver portada original';
-    original.onclick=event=>openStoredStopPhoto(event,storage,k+'/'+cover.name);
+    original.onclick=event=>openStoredStopPhoto(event,storage,k+'/'+cover.name,photoPaths);
     const removeCover=document.createElement('button');
     removeCover.type='button';
     removeCover.className='stop-action';
@@ -414,7 +427,9 @@ async function showFiles(bucket,k,refreshCover=true){
     button.type='button';
     button.textContent='Al pasaporte';
     button.onclick=()=>saveStopPhoto(path,k,button);
-    item.append(storedStopPhoto(storage,k,path,'Recuerdo de la parada',thumbnails),button,dayFavoriteButton(k,path));
+    const frame=storedStopPhoto(storage,k,path,'Recuerdo de la parada',thumbnails);
+    frame.querySelector('a').onclick=event=>openStoredStopPhoto(event,storage,path,photoPaths);
+    item.append(frame,button,dayFavoriteButton(k,path));
     strip.append(item);
   }
   el.append(count,strip);
@@ -648,19 +663,122 @@ function storedStopPhoto(storage,key,path,label,thumbnails,linkClass=''){
   link.onclick=event=>openStoredStopPhoto(event,storage,path);
   return frame;
 }
-async function openStoredStopPhoto(event,storage,path){
+function openStoredStopPhoto(event,storage,path,paths=[path]){
+  openTripPhotos(event,paths,path,async selected=>{
+    const {data,error}=await storage.createSignedUrl(selected,300);
+    if(error||!data?.signedUrl)throw Error('Foto no disponible.');
+    return {url:data.signedUrl};
+  });
+}
+function openPrivateStopPhoto(event,id,ids=[id]){
+  openTripPhotos(event,ids,id,async selected=>{
+    const blob=await privateMediaBlob(selected);
+    if(blob.type!=='image/jpeg')throw Error('Foto no disponible.');
+    const url=URL.createObjectURL(blob);
+    return {url,release:()=>URL.revokeObjectURL(url)};
+  });
+}
+function openTripPhotos(event,photos,selected,resolvePhoto){
   event.preventDefault();
-  const popup=window.open('about:blank','_blank');
-  if(popup)popup.opener=null;
-  try{
-    const {data,error}=await storage.createSignedUrl(path,300);
-    if(error||!data?.signedUrl||!privateMode)throw Error('No se pudo abrir la foto.');
-    if(popup)popup.location.replace(data.signedUrl);
-    else location.href=data.signedUrl;
-  }catch(error){
-    popup?.close();
-    alert(error.message);
+  let index=photos.indexOf(selected);
+  if(!privateMode||index<0||document.querySelector('.trip-photo-viewer[open]'))return;
+  const dialog=document.createElement('dialog');
+  dialog.className='trip-photo-viewer';
+  dialog.setAttribute('aria-label','Visor de fotos');
+  dialog.innerHTML=`
+    <div class="trip-photo-toolbar">
+      <span role="status" data-photo-count></span>
+      <button type="button" aria-label="Cerrar fotos" data-photo-close autofocus>×</button>
+    </div>
+    <div class="trip-photo-stage" data-photo-stage></div>
+    <div class="trip-photo-toolbar trip-photo-navigation">
+      <button type="button" aria-label="Foto anterior" data-photo-previous>‹</button>
+      <button type="button" aria-label="Foto siguiente" data-photo-next>›</button>
+    </div>`;
+  const stage=dialog.querySelector('[data-photo-stage]');
+  const count=dialog.querySelector('[data-photo-count]');
+  const previous=dialog.querySelector('[data-photo-previous]');
+  const next=dialog.querySelector('[data-photo-next]');
+  const close=dialog.querySelector('[data-photo-close]');
+  dialog.querySelector('.trip-photo-navigation').hidden=photos.length===1;
+  let request=0;
+  let releasePhoto;
+  let touch;
+
+  const move=offset=>{
+    const target=index+offset;
+    if(target<0||target>=photos.length)return;
+    index=target;
+    showPhoto();
+  };
+  async function showPhoto(){
+    const current=++request;
+    const position=index+1;
+    releasePhoto?.();
+    releasePhoto=undefined;
+    count.textContent=position+' / '+photos.length;
+    previous.disabled=index===0;
+    next.disabled=position===photos.length;
+    const status=document.createElement('p');
+    status.setAttribute('role','status');
+    status.textContent='Cargando foto…';
+    stage.replaceChildren(status);
+    const active=()=>dialog.open&&request===current&&privateMode;
+    const failed=()=>{
+      if(!active())return;
+      status.textContent='No se pudo cargar la foto.';
+      const retry=document.createElement('button');
+      retry.type='button';
+      retry.textContent='Reintentar';
+      retry.onclick=showPhoto;
+      stage.replaceChildren(status,retry);
+    };
+    try{
+      const photo=await resolvePhoto(photos[index]);
+      if(!active()){
+        photo.release?.();
+        return;
+      }
+      releasePhoto=photo.release;
+      const image=document.createElement('img');
+      image.alt='Foto '+position+' de '+photos.length;
+      image.onload=()=>{if(active())stage.replaceChildren(image)};
+      image.onerror=failed;
+      image.src=photo.url;
+    }catch{
+      failed();
+    }
   }
+
+  previous.onclick=()=>move(-1);
+  next.onclick=()=>move(1);
+  close.onclick=()=>dialog.close();
+  dialog.addEventListener('keydown',event=>{
+    if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+    event.preventDefault();
+    move(event.key==='ArrowLeft'?-1:1);
+  });
+  stage.addEventListener('touchstart',event=>{
+    const first=event.touches[0];
+    touch=event.touches.length===1?{x:first.clientX,y:first.clientY}:null;
+  },{passive:true});
+  stage.addEventListener('touchcancel',()=>{touch=null},{passive:true});
+  stage.addEventListener('touchend',event=>{
+    const start=touch;
+    touch=null;
+    if(!start||event.touches.length)return;
+    const end=event.changedTouches[0];
+    const horizontal=end.clientX-start.x;
+    const vertical=end.clientY-start.y;
+    if(Math.abs(horizontal)>45&&Math.abs(horizontal)>1.5*Math.abs(vertical))move(horizontal<0?1:-1);
+  },{passive:true});
+  dialog.addEventListener('close',()=>{
+    releasePhoto?.();
+    dialog.remove();
+  },{once:true});
+  document.body.append(dialog);
+  dialog.showModal();
+  showPhoto();
 }
 function stopPhotoLink(url,label,className=''){
   const link=document.createElement('a');
@@ -678,6 +796,7 @@ function stopPhotoLink(url,label,className=''){
 }
 const privateMediaUrls=new Set();
 function clearPrivateMediaUrls(){
+  document.querySelector('.trip-photo-viewer[open]')?.close();
   dayObserver.disconnect();stopPreviewObserver.disconnect();
   stopPreviewQueue.length=0;
   privateMediaUrls.forEach(url=>URL.revokeObjectURL(url));
@@ -697,7 +816,7 @@ function stopAlbum(items,key){
   if(!Array.isArray(items)||!items.length)return '';
   return `<details class="stop-album" data-stop-key="${esc(key)}" ontoggle="loadStopAlbum(this)"><summary>Recuerdos de esta parada</summary>
     <div class="stop-album-grid" tabindex="0" aria-label="Fotos y videos de la parada">${items.map(({id,label,video})=>`
-      <div data-media-id="${esc(id)}" data-media-label="${esc(label)}">
+      <div data-media-id="${esc(id)}" data-media-label="${esc(label)}" data-media-kind="${video?'video':'photo'}">
         ${video?`<button class="stop-action" type="button" onclick="loadStopMedia(this.parentElement,true)">Ver ${esc(label)}</button>`:'<p role="status">Cargando foto…</p>'}
       </div>`).join('')}</div></details>`;
 }
@@ -730,9 +849,15 @@ async function loadStopMedia(slot,video){
       player.setAttribute('aria-label',label);
       slot.replaceChildren(player);
     }else{
-      const key=slot.closest('.stop-album').dataset.stopKey;
-      slot.replaceChildren(stopPhotoFrame(url,label,()=>removeStopAlbumPhoto(key,slot.dataset.mediaId),'stop-photo-preview'),
-        dayFavoriteButton(key,'private-media:'+slot.dataset.mediaId));
+      const album=slot.closest('.stop-album');
+      const key=album.dataset.stopKey;
+      const id=slot.dataset.mediaId;
+      const frame=stopPhotoFrame(url,label,()=>removeStopAlbumPhoto(key,id),'stop-photo-preview');
+      frame.querySelector('a').onclick=event=>{
+        const ids=Array.from(album.querySelectorAll('[data-media-kind="photo"]'),item=>item.dataset.mediaId);
+        openPrivateStopPhoto(event,id,ids);
+      };
+      slot.replaceChildren(frame,dayFavoriteButton(key,'private-media:'+id));
     }
   }catch{
     if(!slot.isConnected)return;
@@ -1093,7 +1218,7 @@ function loadDayStory(slot,date){
   const image=link.querySelector('img');
   const path=story.photo;
   if(privateId){
-    link.onclick=event=>event.preventDefault();
+    link.onclick=event=>openPrivateStopPhoto(event,privateId);
     stopPreviewTasks.set(image,{image,privateId});
   }else{
     link.onclick=event=>openStoredStopPhoto(event,storage,path);
